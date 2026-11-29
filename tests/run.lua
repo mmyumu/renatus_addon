@@ -2685,6 +2685,21 @@ end)
 
 print("Métiers")
 
+test("compteurs de metier : cueillette, minage, depecage, bandages (par numero ou par nom de sort)", function()
+    local names = { [2366] = "Cueillette", [2575] = "Minage", [8613] = "Dépeçage", [746] = "Premiers soins",
+        [99001] = "Cueillette", [99002] = "Premiers soins", [99003] = "Boule de feu" }
+    C_Spell = { GetSpellName = function(id) return names[id] end }
+    local ns = boot({ specIndex = 1 })
+    local function cast(id) Stub.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", id) end
+    cast(2366); cast(99001)          -- a rank or client with another spell id, same name
+    cast(2575); cast(2575); cast(8613)
+    cast(99002); cast(99003); cast(8690)
+    Stub.fire("UNIT_SPELLCAST_SUCCEEDED", "party1", "cast", 2366)
+    local n = ns.char.counters.n
+    eq(n.herbs, 2); eq(n.ore, 2); eq(n.skins, 1); eq(n.bandages, 1); eq(n.hearth, 1)
+    C_Spell = nil
+end)
+
 test("paliers de metier : tous les 75 points, metiers seulement, une fois chacun", function()
     SKILL_RANK_UP = "Votre compétence en %s passe à %d."
     local ns = boot({ specIndex = 1 })
@@ -2822,6 +2837,7 @@ test("commandes : ce que j'ai fabrique, remis a un membre par echange ; enchante
     local e = orders[1].p.enchant and orders[1] or orders[2]
     eq(e.p.on, "Brassards de cuir"); eq(e.p.items, nil)
     eq(ns.Types.Describe(e, false), "Enchante Brassards de cuir pour Alice (Endurance +3)")
+    eq(ns.char.counters.n.crafts, 2, "objets fabriques comptes dans les compteurs du jour")
     -- a trade with someone outside the guild: nothing
     S.units.NPC = { name = "Inconnu", guid = "Player-1-INC" }
     Stub.fire("TRADE_SHOW")

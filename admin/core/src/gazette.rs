@@ -718,6 +718,11 @@ fn counters_fact(
             "fish",
             "fishLost",
             "fishEarly",
+            "crafts",
+            "herbs",
+            "ore",
+            "skins",
+            "bandages",
             "hearth",
             "earned",
             "spent",
@@ -759,6 +764,11 @@ fn counters_fact(
             "coup de ligne ferré dans le vide",
             "coups de ligne ferrés dans le vide",
         ),
+        ("crafts", "objet fabriqué", "objets fabriqués"),
+        ("herbs", "herbe cueillie", "herbes cueillies"),
+        ("ore", "filon miné", "filons minés"),
+        ("skins", "bête dépecée", "bêtes dépecées"),
+        ("bandages", "bandage posé", "bandages posés"),
         (
             "hearth",
             "pierre de foyer utilisée",
@@ -2228,7 +2238,7 @@ mod tests {
             "Alice",
             "COUNTERS",
             1012,
-            json!({"from": 900, "jumps": 412, "drunk": 2, "earned": 123456, "fishLost": 7,
+            json!({"from": 900, "jumps": 412, "drunk": 2, "earned": 123456, "fishLost": 7, "herbs": 1, "crafts": 40,
                 "emotes": [{"e": "SLAP", "to": "Bob", "n": 3}, {"e": "KISS", "to": "Alice", "n": 1}]}),
         ));
         add(ev(
@@ -2332,7 +2342,9 @@ mod tests {
         );
         let stats = find("petites statistiques").expect("counters");
         assert!(
-            stats.contains("412 sauts, 2 cuites, 7 poissons échappés, 12 po 34 pa gagnés"),
+            stats.contains(
+                "412 sauts, 2 cuites, 7 poissons échappés, 40 objets fabriqués, 1 herbe cueillie, 12 po 34 pa gagnés"
+            ),
             "{stats}"
         );
         let boot = brief

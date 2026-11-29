@@ -129,6 +129,7 @@ end
 function Crafts.OnCreated(id, name, quality)
     if type(name) ~= "string" then name = nil end
     local key = id or name
+    ns.Counters.Bump("crafts")
     if id then remember(id) end
     if name then remember(name) end
     if not key or not quality or quality < Crafts.MASTERPIECE then return nil end

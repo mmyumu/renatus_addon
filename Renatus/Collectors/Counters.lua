@@ -8,6 +8,9 @@
 --   fishLost a fish that got away (struck too late)
 --   fishEarly a strike with nothing on the line (struck too early)
 --   hearth   hearthstone uses (spell 8690)
+--   crafts   items made ("You create: %s.", Collectors/Crafts.lua)
+--   herbs, ore, skins  herbs gathered, veins mined, beasts skinned (gathering spells)
+--   bandages bandages applied (First Aid)
 --   earned, spent  copper earned and spent
 --   emotes   { { e = "SLAP", to = "Name", n = 3 }, ... }: emotes aimed at guild members
 -- Hooks and messages missing on WoW Forever are simply never counted.
@@ -18,6 +21,13 @@ ns.Counters = Counters
 local try = ns.Try
 
 Counters.HEARTHSTONE = 8690
+-- Spells cast by a gathering or a bandage, known by their name (any rank, any language).
+Counters.SPELLS = {
+    herbs = { 2366, 2368, 3570, 11993 },      -- Herb Gathering
+    ore = { 2575, 2576, 3564, 10248 },        -- Mining
+    skins = { 8613, 8617, 8618, 10768 },      -- Skinning
+    bandages = { 746, 1159, 3267, 3268, 7926, 7927, 10838, 10839, 18608, 18610 }, -- First Aid
+}
 Counters.BAGFULL_GAP = 10
 -- Emotes worth telling when aimed at a guild member.
 Counters.EMOTES = {
@@ -141,6 +151,38 @@ function Counters.OnEmote(token, name)
     bag.last = now()
 end
 
+local function spellName(id)
+    if C_Spell and C_Spell.GetSpellName then return ns.Safe(try(C_Spell.GetSpellName, id)) end
+    return ns.Safe(try(GetSpellInfo, id))
+end
+
+-- Counter of a spell this character cast (by id, else by name), or nil.
+local byName
+function Counters.SpellKey(id)
+    for key, ids in pairs(Counters.SPELLS) do
+        for _, known in ipairs(ids) do if id == known then return key end end
+    end
+    if not byName or next(byName) == nil then -- spell data may not be loaded yet: retried
+        byName = {}
+        for key, ids in pairs(Counters.SPELLS) do
+            for _, known in ipairs(ids) do
+                local name = spellName(known)
+                if type(name) == "string" and name ~= "" then byName[name] = key end
+            end
+        end
+    end
+    local name = spellName(id)
+    return type(name) == "string" and byName[name] or nil
+end
+
+function Counters.OnSpell(_, unit, _, spell)
+    spell = ns.Safe(spell)
+    if unit ~= "player" or type(spell) ~= "number" then return end
+    if spell == Counters.HEARTHSTONE then return Counters.Bump("hearth") end
+    local key = Counters.SpellKey(spell)
+    if key then Counters.Bump(key) end
+end
+
 local function hook(name, fn)
     if type(_G[name]) == "function" and hooksecurefunc then pcall(hooksecurefunc, name, fn) end
 end
@@ -157,7 +199,5 @@ function Counters:OnLogin()
     ns:RegisterGameEvent("LOOT_OPENED", function()
         if try(IsFishingLoot) then Counters.Bump("fish") end
     end)
-    ns:RegisterGameEvent("UNIT_SPELLCAST_SUCCEEDED", function(_, unit, _, spell)
-        if unit == "player" and ns.Safe(spell) == Counters.HEARTHSTONE then Counters.Bump("hearth") end
-    end)
+    ns:RegisterGameEvent("UNIT_SPELLCAST_SUCCEEDED", Counters.OnSpell)
 end
