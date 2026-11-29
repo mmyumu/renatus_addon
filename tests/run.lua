@@ -2744,6 +2744,32 @@ test("peche : prises insolites (botte, coffre) une fois chacune, poissons echapp
     GetLootSlotInfo, GetLootSlotLink = nil, nil
 end)
 
+test("chef-d'oeuvre : premier objet bleu ou mieux fabrique par ce personnage, jamais compte comme butin", function()
+    LOOT_ITEM_SELF = "Vous recevez le butin : %s."
+    LOOT_ITEM_CREATED_SELF = "Vous créez : %s."
+    local ns = boot({ specIndex = 1 })
+    ns.Loot.patterns = nil
+    local blue = "|cff0070dd|Hitem:12345::::|h[Faucheuse d'arcanite]|h|r"
+    Stub.fire("CHAT_MSG_LOOT", "Vous créez : " .. blue .. ".")
+    Stub.fire("CHAT_MSG_LOOT", "Vous créez : " .. blue .. ".")
+    Stub.fire("CHAT_MSG_LOOT", "Vous créez : |cffffffff|Hitem:1251::::|h[Bandage en lin]|h|r.")
+    -- WoW Forever: plain text, the item found in the bags a moment later
+    C_Container = { GetContainerNumSlots = function(bag) return bag == 0 and 1 or 0 end,
+        GetContainerItemInfo = function() return { itemID = 777, quality = 4, itemName = "Cape tissée" } end }
+    Stub.fire("CHAT_MSG_LOOT", "Vous créez : [Cape tissée].")
+    Stub.advance(2)
+    C_Container = nil
+    local crafts = eventsOf(ns, "CRAFT")
+    table.sort(crafts, function(a, b) return a.p.id < b.p.id end)
+    eq(#crafts, 2, "une fois par objet, ni objet blanc")
+    eq(crafts[1].p.item, "Cape tissée"); eq(crafts[1].p.q, 4)
+    eq(crafts[2].p.id, 12345); eq(crafts[2].p.item, "Faucheuse d'arcanite"); eq(crafts[2].p.q, 3)
+    eq(#eventsOf(ns, "RARE_ITEM"), 0, "un objet fabrique n'est pas un butin")
+    eq(ns.Types.Describe(crafts[2], true), "Testeur fabrique de ses mains Faucheuse d'arcanite")
+    LOOT_ITEM_SELF, LOOT_ITEM_CREATED_SELF = nil, nil
+    ns.Loot.patterns = nil
+end)
+
 print("Suppression (tombstones)")
 
 local function inDataset(ns, id)

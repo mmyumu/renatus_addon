@@ -620,7 +620,7 @@ function renderDraft(d, busy) {
 const RARITY = { common: "Commune", uncommon: "Peu commune", rare: "Rare", epic: "Épique", legendary: "Légendaire" };
 const SERIES = {
   members: "Membres", founders: "Fondateurs", expeditions: "Exploits", une: "À la une",
-  faits: "Faits divers", sworn: "Avis de recherche", legends: "Légendes", butin: "Butin", peche: "Pêche",
+  faits: "Faits divers", sworn: "Avis de recherche", legends: "Légendes", butin: "Butin", peche: "Pêche", artisanat: "Artisanat",
   mobs: "Bestiaire de la guilde", terreurs: "Terreurs",
   // base set (Renatus/Core/Cards.lua)
   est: "Royaumes de l'Est", kalimdor: "Kalimdor", donjons: "Donjons et raids", personnages: "Personnages",

@@ -104,6 +104,9 @@ local TYPES = {
             if tonumber(ev.p.q) == 0 then return "repêche " .. tostring(ev.p.item or "un drôle d'objet") end
             return "pêche " .. tostring(ev.p.item or "une prise rare")
         end },
+    -- Collectors/Crafts.lua: a masterpiece, the first rare item of its kind this character makes.
+    CRAFT = { cat = "progression", icon = "Interface\\Icons\\Trade_BlackSmithing", importance = 3,
+        text = function(ev) return "fabrique de ses mains " .. tostring(ev.p.item or "un chef-d'œuvre") end },
     RARE_ITEM = { cat = "progression", icon = "Interface\\Icons\\INV_Misc_Gem_01", importance = 3,
         text = function(ev) return "obtient " .. tostring(ev.p.item or "un objet rare") end },
     ANECDOTE = { cat = "anecdote", icon = "Interface\\Icons\\INV_Scroll_03", importance = 3,

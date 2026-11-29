@@ -801,6 +801,30 @@ pub fn rules(ch: &Chronicle, published: &HashSet<String>) -> Vec<Candidate> {
                     Art { npc: None, item },
                 );
             }
+            // Masterpieces (Collectors/Crafts.lua): the first one in the guild to make a
+            // rare item or better.
+            Some("CRAFT") => {
+                let item = p.get("id").and_then(Value::as_i64).filter(|i| *i > 0);
+                let Some(name) = str_of(p, "item").filter(|x| !x.is_empty()) else {
+                    continue;
+                };
+                let key = item.map_or_else(|| name.to_lowercase(), |i| i.to_string());
+                fact(
+                    format!("M:{key}"),
+                    "artisanat",
+                    match num_of(p, "q") as i64 {
+                        5.. => "legendary",
+                        4 => "epic",
+                        _ => "rare",
+                    },
+                    name.to_string(),
+                    format!("Fait main par {n}. Pièce unique, ou presque."),
+                    "Trade_BlackSmithing",
+                    format!("{n} est le premier de la guilde à fabriquer « {name} »."),
+                    None,
+                    Art { npc: None, item },
+                );
+            }
             Some("ENEMY_SEEN") | Some("PVP_CLASH") => {
                 if let Some(name) = str_of(p, "name") {
                     let entry = met.entry(first_name(name)).or_insert((
@@ -1192,6 +1216,7 @@ mod tests {
                 ["P-B:1"] = { ["id"] = "P-B:1", ["a"] = "P-B", ["n"] = "Bob", ["k"] = "RARE_ITEM", ["t"] = 15, ["vis"] = "G", ["p"] = { ["item"] = "Lame de Cruel", ["id"] = 5191, ["q"] = 4 } },
                 ["P-B:7"] = { ["id"] = "P-B:7", ["a"] = "P-B", ["n"] = "Bob", ["k"] = "FISH_CATCH", ["t"] = 22, ["vis"] = "G", ["p"] = { ["item"] = "Vieille botte", ["id"] = 6145, ["q"] = 0 } },
                 ["P-A:8"] = { ["id"] = "P-A:8", ["a"] = "P-A", ["n"] = "Dakey", ["k"] = "FISH_CATCH", ["t"] = 23, ["vis"] = "G", ["p"] = { ["item"] = "Vieille botte", ["id"] = 6145, ["q"] = 0 } },
+                ["P-B:8"] = { ["id"] = "P-B:8", ["a"] = "P-B", ["n"] = "Bob", ["k"] = "CRAFT", ["t"] = 25, ["vis"] = "G", ["p"] = { ["item"] = "Faucheuse d'arcanite", ["id"] = 12784, ["q"] = 4 } },
                 ["P-A:9"] = { ["id"] = "P-A:9", ["a"] = "P-A", ["n"] = "Dakey", ["k"] = "FISH_CATCH", ["t"] = 24, ["vis"] = "G", ["p"] = { ["item"] = "Coffre de pêcheur", ["q"] = 3 } },
             } }"#,
         )
@@ -1277,6 +1302,12 @@ mod tests {
             .find(|c| c.id == "F:coffre de pêcheur")
             .unwrap();
         assert_eq!((chest.rarity, chest.art.item), ("rare", None));
+        let reaper = cards.iter().find(|c| c.id == "M:12784").unwrap();
+        assert_eq!(
+            (reaper.series, reaper.rarity, reaper.art.item),
+            ("artisanat", "epic", Some(12784))
+        );
+        assert!(reaper.text.contains("Bob"));
         let set = items(&cards, "E1", 0);
         let all: Vec<&Value> = set
             .iter()

@@ -60,7 +60,7 @@ local BACKDROP = {
     est = "lieu", kalimdor = "lieu", donjons = "donjon", expeditions = "donjon",
     personnages = "guilde", heros = "guilde", members = "guilde", founders = "guilde", legends = "guilde",
     bestiaire = "bestiaire", sworn = "ennemi", une = "presse", faits = "presse", tresors = "tresor", butin = "tresor",
-    mobs = "bestiaire", terreurs = "ennemi", peche = "tresor",
+    mobs = "bestiaire", terreurs = "ennemi", peche = "tresor", artisanat = "tresor",
 }
 function UI.CardBackdrop(card) return UI.MEDIA .. "cardbg_" .. (BACKDROP[card.series] or "guilde") end
 

@@ -791,7 +791,7 @@ fn category(kind: &str) -> &'static str {
     match kind {
         "LEVEL_UP" | "REPUTATION" | "MONEY" | "MOUNT" | "RARE_ITEM" | "HEARTH_BIND"
         | "COUNTERS" => "Progression",
-        "PROFESSION" | "FISH_CATCH" => "Métiers & pêche",
+        "PROFESSION" | "FISH_CATCH" | "CRAFT" => "Métiers & pêche",
         "DEATH" | "DEATH_CAUSE" | "NEAR_DEATH" | "RESCUED" => "Morts & frayeurs",
         "BOSS_KILL" | "EXPEDITION" | "MOB_KILL" => "Expéditions & combats",
         "ZONE_FIRST_VISIT" | "QUEST_DONE" => "Exploration & quêtes",
@@ -1149,6 +1149,17 @@ pub fn build_split(ch: &Chronicle, since: f64, until: f64, split: f64) -> Brief 
                     format!("{who} pêche {item}{at}, une prise peu ordinaire (première fois)")
                 })
             }
+            "CRAFT" => Some(format!(
+                "{who} fabrique de ses mains {}{at}, un objet de qualité {} (son premier)",
+                Some(s(p, "item"))
+                    .filter(|x| !x.is_empty())
+                    .unwrap_or("un chef-d'œuvre".into()),
+                match num_of(p, "q") as i64 {
+                    5.. => "légendaire",
+                    4 => "épique",
+                    _ => "rare",
+                }
+            )),
             "GUILD_JOIN" => Some(format!("{who} rejoint la guilde")),
             "DUEL" => {
                 let (winner, loser) = (s(p, "winner"), s(p, "loser"));
@@ -2189,6 +2200,14 @@ mod tests {
             json!({"item": "Vieille botte", "id": 6145, "q": 0}),
         ));
         add(ev(
+            "A:18",
+            "A",
+            "Alice",
+            "CRAFT",
+            1016,
+            json!({"item": "Faucheuse d'arcanite", "id": 12784, "q": 4}),
+        ));
+        add(ev(
             "A:17",
             "A",
             "Alice",
@@ -2267,6 +2286,10 @@ mod tests {
         assert!(boot.text.contains("au bout de sa ligne"), "{}", boot.text);
         assert_eq!(boot.cat, "Métiers & pêche");
         assert!(find("Alice atteint 150 en Pêche").is_some());
+        assert!(find(
+            "Alice fabrique de ses mains Faucheuse d'arcanite, un objet de qualité épique"
+        )
+        .is_some());
         assert!(
             stats.contains("Alice a embrassé Alice") && !stats.contains("Bob"),
             "{stats}"

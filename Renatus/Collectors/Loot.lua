@@ -1,6 +1,7 @@
 -- Collectors/Loot.lua: the first time this character receives a rare item (blue or better),
 -- a RARE_ITEM event with the item's id, so that its album card shows the item's own icon
--- (admin/core/src/cards.rs: the first one in the guild gets the card).
+-- (admin/core/src/cards.rs: the first one in the guild gets the card). Items this character
+-- makes ("You create: %s.") go to Collectors/Crafts.lua instead (Crafts.OnCreated).
 -- Source: the game's own loot messages about this character (CHAT_MSG_LOOT, matched with
 -- the client's LOOT_ITEM_*SELF strings, any language). With an item link, its id and quality
 -- come from it; WoW Forever gives addons the plain text ("[Name]"), so the item is then
@@ -15,6 +16,7 @@ Loot.MIN_QUALITY = 3   -- rare (blue) and better
 local QUALITY_COLOR = { ["0070dd"] = 3, ["a335ee"] = 4, ["ff8000"] = 5, ["e6cc80"] = 6 }
 local MESSAGES = { "LOOT_ITEM_SELF_MULTIPLE", "LOOT_ITEM_SELF", "LOOT_ITEM_PUSHED_SELF_MULTIPLE",
     "LOOT_ITEM_PUSHED_SELF", "LOOT_ITEM_CREATED_SELF_MULTIPLE", "LOOT_ITEM_CREATED_SELF" }
+local CREATED = { LOOT_ITEM_CREATED_SELF_MULTIPLE = true, LOOT_ITEM_CREATED_SELF = true }
 
 -- Lua pattern from a format string: "%s" captures, "%d" matches a number.
 function Loot.Pattern(fmt)
@@ -24,13 +26,14 @@ function Loot.Pattern(fmt)
     return "^" .. p .. "$"
 end
 
--- Patterns of the client's messages, built once (Loot.patterns = nil rebuilds them).
+-- Patterns of the client's messages, built once (Loot.patterns = nil rebuilds them):
+-- { pattern, created = made by this character }.
 local function allPatterns()
     if not Loot.patterns then
         Loot.patterns = {}
         for _, key in ipairs(MESSAGES) do
             local p = Loot.Pattern(_G[key])
-            if p then Loot.patterns[#Loot.patterns + 1] = p end
+            if p then Loot.patterns[#Loot.patterns + 1] = { p, created = CREATED[key] } end
         end
     end
     return Loot.patterns
@@ -71,21 +74,19 @@ function Loot.ByName(name)
     return nil
 end
 
--- Item received by this character in a loot message: id, name, quality (nil if unknown).
+-- Item received by this character in a loot message: id, name, quality (each nil if
+-- unknown), and whether the character made it. nil if it is not such a message.
 function Loot.Parse(msg)
     msg = ns.Safe(msg)
     if type(msg) ~= "string" then return nil end
-    for _, p in ipairs(allPatterns()) do
-        local text = msg:match(p)
+    for _, entry in ipairs(allPatterns()) do
+        local text = msg:match(entry[1])
         if text then
             local name = text:match("%[(.-)%]")
+            if name == "" then name = nil end
             local id, q = fromLink(text)
-            if id then return id, name, q end
-            if name and name ~= "" then
-                id, q = Loot.ByName(name)
-                if id then return id, name, q end
-            end
-            return nil
+            if not id and name then id, q = Loot.ByName(name) end
+            return id, name, q, entry.created or false
         end
     end
     return nil
@@ -94,14 +95,15 @@ end
 Loot.RETRY = 1   -- seconds: the item may reach the bags just after the message
 
 function Loot.OnMessage(msg, retried)
-    local id, name, quality = Loot.Parse(msg)
-    if not id then
-        if not retried and C_Timer and ns.Safe(msg) then
-            C_Timer.After(Loot.RETRY, function() Loot.OnMessage(msg, true) end)
-        end
+    local id, name, quality, created = Loot.Parse(msg)
+    if created == nil then return nil end
+    if not id and not retried and C_Timer then
+        C_Timer.After(Loot.RETRY, function() Loot.OnMessage(msg, true) end)
         return nil
     end
-    quality = quality or (C_Item and try(C_Item.GetItemQualityByID, id))
+    quality = quality or (id and C_Item and try(C_Item.GetItemQualityByID, id)) or nil
+    if created then return ns.Crafts and ns.Crafts.OnCreated(id, name, quality) end
+    if not id then return nil end
     if not quality or quality < Loot.MIN_QUALITY then return nil end
     local seen = ns.char.itemsSeen
     if seen[id] then return nil end

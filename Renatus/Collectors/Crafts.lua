@@ -2,6 +2,8 @@
 --   PROFESSION    a profession reaching a mark (75, 150, 225, 300...): p.skill, p.rank
 --   FISH_CATCH    first time this character fishes up an odd item: junk (grey, an old boot)
 --                 or better than a plain fish (green and up): p.item, p.id, p.q
+--   CRAFT         first time this character makes a rare item (blue or better), a
+--                 masterpiece: p.item, p.id, p.q ("You create: %s.", from Collectors/Loot.lua)
 -- Source: the game's own messages about this character (CHAT_MSG_SKILL "Your skill in %s has
 -- increased to %d."), matched with the client's strings (any language). Weapon skills and
 -- defense use the same message: only professions count (names from the client's profession
@@ -92,6 +94,23 @@ function Crafts.OnFishingLoot()
         end
     end
     return last
+end
+
+------------------------------------------------------------------------
+-- Items this character makes (Collectors/Loot.lua): masterpieces
+------------------------------------------------------------------------
+Crafts.MASTERPIECE = 3   -- rare (blue) and better
+
+-- An item made by this character: id and quality may be unknown (nil).
+function Crafts.OnCreated(id, name, quality)
+    if type(name) ~= "string" then name = nil end
+    local key = id or name
+    if not key or not quality or quality < Crafts.MASTERPIECE then return nil end
+    local seen = ns.char.craftsSeen
+    if type(seen) ~= "table" then seen = {}; ns.char.craftsSeen = seen end
+    if seen[key] then return nil end
+    seen[key] = true
+    return ns.Store.Add("CRAFT", { item = name, id = id, q = quality })
 end
 
 function Crafts:OnLogin()

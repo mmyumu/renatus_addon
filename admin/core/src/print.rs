@@ -934,6 +934,10 @@ fn describe(ev: &Value) -> Option<String> {
             str_of(p, "item").unwrap_or("un drôle d'objet")
         ),
         "FISH_CATCH" => format!("pêche {}", str_of(p, "item").unwrap_or("une prise rare")),
+        "CRAFT" => format!(
+            "fabrique de ses mains {}",
+            str_of(p, "item").unwrap_or("un chef-d'œuvre")
+        ),
         "ANECDOTE" => str_of(p, "title").unwrap_or("anecdote").to_string(),
         "PVP_CLASH" => {
             let enemy = str_of(p, "enemy")
