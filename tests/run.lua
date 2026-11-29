@@ -962,6 +962,31 @@ test("message long (article) : decoupe en morceaux <= 255 octets et reassemble",
     eq(nsB.db.events[ev.id].p.body, body)
 end)
 
+test("evenement trop gros (mort dans un raid sur Orgrimmar) : part allege, le trou se ferme", function()
+    local ns, S = boot({ specIndex = 1, me = ALICE })
+    ns.char.privacy.combat = "G"
+    local pt, enemies = {}, {}
+    for i = 1, 40 do pt[i] = { g = ("Player-1-%08X"):format(i), n = ("Raideur%02d Longnomdefamille"):format(i) } end
+    for i = 1, 200 do enemies[i] = ("Hordeux%03d Longnomdefamille"):format(i) end
+    local big = ns.Store.Add("DEATH", { lvl = 60, enemies = enemies }, { pt = pt, ded = { "enemies" } })
+    local odd = ns.Store.Add("DEATH", { lvl = 0 / 0 }, {})   -- cannot be encoded at all
+    assert(#ns.Serialize.Encode({ o = "E", e = big }) > ns.Sync.MAX_EVENT_BYTES, "assez gros pour le test")
+    Stub.advance(60)
+    local sentIds = {}
+    for _, m in ipairs(ops(ns, S.sent, "E")) do sentIds[m.e.id] = true end
+    assert(sentIds[big.id] and sentIds[odd.id], "les deux sont parties")
+    eq(#big.p.enemies, 200, "la copie de l'auteur reste entiere"); eq(#big.pt, 40)
+    local nsB = boot({ specIndex = 1, me = BOB })
+    Stub.deliver(S.sent, "Alice-Forever")
+    local got = nsB.db.events[big.id]
+    assert(got, "recu")
+    eq(got.pt, nil, "sans participants")
+    assert(#got.p.enemies >= 50 and #got.p.enemies < 200, #got.p.enemies)
+    eq(got.p.enemies[1], enemies[1])
+    eq(nsB.db.events[odd.id].del, true, "coquille vide")
+    eq(nsB.Sync.Vector()[ALICE.guid].max, ns.Sync.Vector()[ALICE.guid].max, "plus de trou")
+end)
+
 test("trou dans la sequence : demande ciblee, l'auteur repond", function()
     local nsA, SA = boot({ specIndex = 1, me = ALICE })
     nsA.char.privacy.combat = "G"

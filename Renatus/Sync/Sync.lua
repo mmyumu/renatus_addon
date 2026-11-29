@@ -174,6 +174,48 @@ local function vectorMax()
     return v
 end
 
+-- What an empty shell keeps (the same fields as a deleted event, Store.lua).
+local SHELL = { v = true, id = true, a = true, n = true, s = true, t = true, k = true, vis = true }
+
+-- Wire text of an event, lighter if it does not fit: the author must be able to send every
+-- number, or the gap stays open for good for the whole guild (seen on 30/11/2026: deaths in a
+-- raid on Orgrimmar, 40 participants and dozens of enemies around, were never sent).
+-- In order: as is, without the participants, with the longest lists of the payload halved
+-- again and again, and last an empty shell (like a deletion) that at least closes the gap.
+-- Returns the text (nil if even the shell fails) and how it was lightened (nil: as is).
+function Sync.WireText(ev)
+    local function fits(copy)
+        local text = encode({ o = "E", e = copy })
+        if text and #text <= Sync.MAX_EVENT_BYTES then return text end
+    end
+    local w = wireCopy(ev)
+    local text = fits(w)
+    if text then return text end
+    w.pt = nil
+    text = fits(w)
+    if text then return text, "sans participants" end
+    if type(w.p) == "table" then
+        local p = {}
+        for k, v in pairs(w.p) do p[k] = v end   -- the stored event stays whole
+        w.p = p
+        while true do
+            local key, len
+            for k, v in pairs(p) do
+                if type(v) == "table" and #v > 1 and (not len or #v > len) then key, len = k, #v end
+            end
+            if not key then break end
+            local half = {}
+            for i = 1, math.floor(len / 2) do half[i] = p[key][i] end
+            p[key] = half
+            text = fits(w)
+            if text then return text, "listes raccourcies" end
+        end
+    end
+    local shell = { p = {}, del = true }
+    for k in pairs(SHELL) do shell[k] = ev[k] end
+    return fits(shell), "coquille vide"
+end
+
 function Sync.SendVector(force)
     if not force and clock() - lastVectorSent < 60 then return false end
     lastVectorSent = clock()
@@ -199,12 +241,9 @@ local function sendEvent(id, delay, priority)
             if seen and seen >= at then trace("sendSkip", { id = id, why = "deja diffuse" }); return nil end
             local cur = ns.db.events[id]
             if not cur or cur.vis ~= "G" then trace("sendSkip", { id = id, why = "absent ou prive" }); return nil end
-            local text, err = encode({ o = "E", e = wireCopy(cur) })
-            if not text then trace("sendSkip", { id = id, k = cur.k, why = "encodage : " .. tostring(err) }); return nil end
-            if #text > Sync.MAX_EVENT_BYTES then
-                trace("sendSkip", { id = id, k = cur.k, why = "trop gros", len = #text })
-                return nil
-            end
+            local text, how = Sync.WireText(cur)
+            if not text then trace("sendSkip", { id = id, k = cur.k, why = "inencodable" }); return nil end
+            if how then trace("sendFit", { id = id, k = cur.k, how = how, len = #text }) end
             seenOnWire[id] = clock()
             trace("sendE", { id = id, k = cur.k, len = #text })
             return text
