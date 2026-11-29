@@ -257,6 +257,24 @@ fn first_name(s: &str) -> String {
     s.split_whitespace().next().unwrap_or(s).to_lowercase()
 }
 
+/// A DEATH's killer that is the victim themself: the death recap names one's own damage
+/// (a potion bag, an explosive) as a player. Older addons recorded it so; never a PvP death.
+pub(crate) fn killed_by_self(e: &Value) -> bool {
+    let Some(k) = payload(e).get("killer") else {
+        return false;
+    };
+    if str_of(k, "env") == Some("SELF") {
+        return true;
+    }
+    match (str_of(k, "n"), str_of(e, "n")) {
+        (Some(killer), Some(victim)) => {
+            k.get("pl").and_then(Value::as_bool) == Some(true)
+                && first_name(killer) == first_name(victim)
+        }
+        _ => false,
+    }
+}
+
 fn public(ch: &Chronicle) -> Vec<&Value> {
     let mut list: Vec<&Value> = ch
         .all()
@@ -312,7 +330,7 @@ pub fn rules(ch: &Chronicle, published: &HashSet<String>) -> Vec<Candidate> {
     // (victim, killer) pairs of deaths by a player that have a card, published or given.
     let pvp_pair = |e: &Value| -> Option<(String, String)> {
         let k = payload(e).get("killer")?;
-        if k.get("pl").and_then(Value::as_bool) != Some(true) {
+        if k.get("pl").and_then(Value::as_bool) != Some(true) || killed_by_self(e) {
             return None;
         }
         Some((str_of(e, "a")?.to_string(), first_name(str_of(k, "n")?)))
@@ -639,9 +657,15 @@ pub fn rules(ch: &Chronicle, published: &HashSet<String>) -> Vec<Candidate> {
                 let Some(k) = p.get("killer").filter(|k| str_of(k, "n").is_some()) else {
                     continue;
                 };
-                let killer = str_of(k, "n").unwrap_or("?").to_string();
-                let player = k.get("pl").and_then(Value::as_bool).unwrap_or(false);
-                let env = k.get("env").is_some();
+                // one's own damage: like the environment ("victime de sa propre main")
+                let own = killed_by_self(e);
+                let killer = if own {
+                    "sa propre main".to_string()
+                } else {
+                    str_of(k, "n").unwrap_or("?").to_string()
+                };
+                let player = !own && k.get("pl").and_then(Value::as_bool).unwrap_or(false);
+                let env = own || k.get("env").is_some();
                 let spell = str_of(k, "sp").map(str::to_string);
                 if !player && !env {
                     // Killed by a creature: a terror, one per creature and member (the same
@@ -1106,6 +1130,16 @@ pub fn pack(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_damage_is_not_a_player_killer() {
+        let old = json!({"n": "Glubablok", "k": "DEATH", "p": {"killer": {"n": "Glubablok Linfame", "pl": true}}});
+        let new = json!({"n": "Glubablok", "k": "DEATH", "p": {"killer": {"n": "sa propre main", "env": "SELF"}}});
+        let pvp = json!({"n": "Glubablok", "k": "DEATH", "p": {"killer": {"n": "Gorbash Pipø", "pl": true}}});
+        assert!(killed_by_self(&old));
+        assert!(killed_by_self(&new));
+        assert!(!killed_by_self(&pvp));
+    }
 
     fn chronicle() -> Chronicle {
         chronicle_with("")

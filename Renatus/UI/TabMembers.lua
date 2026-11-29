@@ -4,16 +4,53 @@ local UI = ns.UI
 local Views, Types = ns.Views, ns.Types
 
 local LIST_W = 220
+-- One line per row of the grid; deaths on their own line, split by kind (Views.DeathKind).
 local STATS = {
-    { key = "levels", label = "Niveaux", icon = "Interface\\Icons\\Spell_Holy_SurgeOfLight" },
-    { key = "bosses", label = "Boss", icon = "Interface\\Icons\\INV_Misc_Head_Dragon_01" },
-    { key = "expeditions", label = "Expéditions", icon = "Interface\\Icons\\INV_Misc_Map02" },
-    { key = "zones", label = "Zones", icon = "Interface\\Icons\\INV_Misc_Map_01" },
-    { key = "quests", label = "Quêtes", icon = "Interface\\Icons\\INV_Misc_Note_01" },
-    { key = "deaths", label = "Morts", icon = "Interface\\Icons\\Ability_Rogue_FeignDeath" },
-    { key = "pvp", label = "PvP", icon = "Interface\\Icons\\Ability_DualWield" },
-    { key = "anecdotes", label = "Anecdotes", icon = "Interface\\Icons\\INV_Scroll_03" },
+    {
+        { key = "bosses", label = "Boss", icon = "Interface\\Icons\\INV_Misc_Head_Dragon_01" },
+        { key = "expeditions", label = "Expéditions", icon = "Interface\\Icons\\INV_Misc_Map02" },
+        { key = "zones", label = "Zones", icon = "Interface\\Icons\\INV_Misc_Map_01" },
+        { key = "quests", label = "Quêtes", icon = "Interface\\Icons\\INV_Misc_Note_01" },
+    },
+    {
+        { key = "pvp", label = "VH monde ouvert", icon = "Interface\\Icons\\Ability_DualWield" },
+        { key = "pvpBg", label = "VH en BG", icon = "Interface\\Icons\\INV_BannerPVP_01" },
+        { key = "anecdotes", label = "Anecdotes", icon = "Interface\\Icons\\INV_Scroll_03" },
+    },
+    {
+        { key = "deaths", label = "Morts PvE", icon = "Interface\\Icons\\Ability_Rogue_FeignDeath" },
+        { key = "deathsPvp", label = "Morts PvP", icon = "Interface\\Icons\\Ability_Rogue_Eviscerate" },
+        { key = "deathsBg", label = "Morts en BG", icon = "Interface\\Icons\\INV_BannerPVP_02" },
+    },
 }
+
+-- One open-world PvP fight in a line: { text, won (true / false / nil if unsure) }.
+local function enemyOf(p)
+    if p.name then return p.name .. (p.guild and (" <" .. p.guild .. ">") or "") end
+    local bits = {}
+    if p.race then bits[#bits + 1] = p.race end
+    if p.className then bits[#bits + 1] = string.lower(p.className) end
+    local who = #bits > 0 and ("un " .. table.concat(bits, " ")) or "un ennemi"
+    return p.level and (who .. " de niveau " .. p.level) or who
+end
+
+local function fightLine(ev)
+    local p = ev.p
+    if ev.k == "PVP_KILL" then return "A vaincu " .. enemyOf(p), true end
+    if ev.k == "PVP_CLASH" then
+        local enemy = p.enemy or p.name or "un ennemi"
+        if p.result == "win" then return "L'emporte face à " .. enemy, true end
+        if p.result == "loss" then return "Tombe face à " .. enemy, false end
+        return "Affronte " .. enemy, nil
+    end
+    local k = p.killer
+    if type(k) == "table" and k.pl then
+        local who = (k.n or "?") .. (k.gd and (" <" .. k.gd .. ">") or "")
+        if k.lv then who = who .. " (niveau " .. k.lv .. ")" end
+        return "Tué par " .. who .. (k.sp and (" — " .. k.sp) or ""), false
+    end
+    return "Mort, ennemis présents : " .. table.concat(p.enemies or {}, ", "), nil
+end
 
 local function build(c)
     local title = UI.Title(c, 20)
@@ -68,38 +105,61 @@ local function build(c)
     p.collection:SetPoint("TOPRIGHT", -38, -8)
 
     p.stats = {}
-    for i, s in ipairs(STATS) do
-        local cell = CreateFrame("Frame", nil, p)
-        cell:SetSize(104, 40)
-        local col, line = (i - 1) % 4, math.floor((i - 1) / 4)
-        cell:SetPoint("TOPLEFT", 14 + col * 110, -96 - line * 46)
-        UI.Box(cell, { 0.08, 0.06, 0.045, 0.9 }, { 0.4, 0.3, 0.16, 1 })
-        local icon = UI.Icon(cell, 26, s.icon)
-        icon:SetPoint("LEFT", 6, 0)
-        cell.value = UI.Title(cell, 17, { 1, 1, 1 })
-        cell.value:SetPoint("TOPLEFT", icon, "TOPRIGHT", 6, 2)
-        cell.label = UI.Text(cell, 10, UI.C.dim)
-        cell.label:SetPoint("TOPLEFT", cell.value, "BOTTOMLEFT", 0, -1)
-        cell.label:SetText(s.label)
-        p.stats[s.key] = cell
+    for line, row in ipairs(STATS) do
+        for col, s in ipairs(row) do
+            local cell = CreateFrame("Frame", nil, p)
+            cell:SetSize(104, 40)
+            cell:SetPoint("TOPLEFT", 14 + (col - 1) * 110, -96 - (line - 1) * 46)
+            UI.Box(cell, { 0.08, 0.06, 0.045, 0.9 }, { 0.4, 0.3, 0.16, 1 })
+            local icon = UI.Icon(cell, 26, s.icon)
+            icon:SetPoint("LEFT", 6, 0)
+            cell.value = UI.Title(cell, 17, { 1, 1, 1 })
+            cell.value:SetPoint("TOPLEFT", icon, "TOPRIGHT", 6, 2)
+            cell.label = UI.Text(cell, 10, UI.C.dim)
+            cell.label:SetPoint("TOPLEFT", cell.value, "BOTTOMLEFT", 0, -1)
+            cell.label:SetText(s.label)
+            p.stats[s.key] = cell
+        end
     end
 
     p.sharedTitle = UI.Section(p, "Aventures partagées avec toi", 420)
-    p.sharedTitle:SetPoint("TOPLEFT", 14, -200)
+    p.sharedTitle:SetPoint("TOPLEFT", 14, -246)
     p.shared = UI.Text(p, 12)
     p.shared:SetPoint("TOPLEFT", p.sharedTitle, "BOTTOMLEFT", 0, -8)
     p.shared:SetWidth(420)
 
-    p.recentTitle = UI.Section(p, "Derniers faits marquants", 420)
-    p.recentTitle:SetPoint("TOPLEFT", 14, -262)
-    p.recent = {}
-    for i = 1, 6 do
-        local fs = UI.Text(p, 12)
-        fs:SetPoint("TOPLEFT", p.recentTitle, "BOTTOMLEFT", 0, -8 - (i - 1) * 20)
-        fs:SetWidth(430)
-        fs:SetWordWrap(false)
-        p.recent[i] = fs
-    end
+    -- Open-world PvP history: who killed them, whom they killed (details in the tooltip).
+    p.pvpTitle = UI.Section(p, "PvP en monde ouvert", 420)
+    p.pvpTitle:SetPoint("TOPLEFT", 14, -294)
+    local listW = p:GetWidth() - 28
+    p.pvp = UI.List(p, listW, 128, 21, function(row)
+        row.date = UI.Text(row, 11, UI.C.dim)
+        row.date:SetPoint("LEFT", 4, 0)
+        row.date:SetWidth(78)
+        row.date:SetJustifyH("LEFT")
+        row.text = UI.Text(row, 12)
+        row.text:SetPoint("LEFT", row.date, "RIGHT", 4, 0)
+        row.text:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+        row.text:SetJustifyH("LEFT")
+        row.text:SetWordWrap(false)
+        UI.Tooltip(row, function(self)
+            local ev = self.item
+            if not ev then return nil end
+            local lines = { Types.Describe(ev, false) }
+            local zone = Types.Zone(ev)
+            if zone then lines[#lines + 1] = { zone, 0.7, 0.7, 0.7 } end
+            if ev.prov == "DED" then lines[#lines + 1] = { "Déduit : le jeu n'a pas tout dit.", 0.6, 0.6, 0.6 } end
+            if ev.ded and ev.ded[1] == "enemies" then lines[#lines + 1] = { Types.DEDUCED.enemies, 0.6, 0.6, 0.6 } end
+            return UI.Date(ev.t, true), lines
+        end)
+    end, function(row, ev)
+        local text, won = fightLine(ev)
+        local zone = Types.Zone(ev)
+        local color = won == true and "|cff66dd66" or (won == false and "|cffff6655" or "|cffcccccc")
+        row.date:SetText(UI.Date(ev.t))
+        row.text:SetText(color .. text .. "|r" .. (zone and ("|cff999999 · " .. zone .. "|r") or ""))
+    end)
+    p.pvp:SetPoint("TOPLEFT", p.pvpTitle, "BOTTOMLEFT", 0, -6)
 
     function c:Refresh()
         local ds = ns.Store.Dataset()
@@ -131,19 +191,16 @@ local function build(c)
         else
             p.shared:SetText("|cff999999Aucune donnée.|r")
         end
-        -- Only one's own facts: the others' reach everyone through the gazette (no spoilers).
-        local shown = 0
-        if m.guid == ds.me or ds.isDemo then
-            for _, ev in ipairs(m.events) do
-                if Types.Get(ev.k).importance >= 2 and shown < #p.recent then
-                    shown = shown + 1
-                    p.recent[shown]:SetText("|cff999999" .. UI.Date(ev.t) .. "|r  " .. Types.Describe(ev, false))
-                end
-            end
+        local fights = Views.PvpHistory(ds, m.guid)
+        local wins, losses = 0, 0
+        for _, ev in ipairs(fights) do
+            local _, won = fightLine(ev)
+            -- a death with enemies around is a PvP death too (Views.DeathKind), as in the stats
+            if won == true then wins = wins + 1 elseif won == false or ev.k == "DEATH" then losses = losses + 1 end
         end
-        local none = (m.guid == ds.me or ds.isDemo) and "|cff999999Rien de notable.|r"
-            or "|cff999999Ses exploits se lisent dans la gazette.|r"
-        for i = shown + 1, #p.recent do p.recent[i]:SetText(i == 1 and none or "") end
+        p.pvpTitle:SetText(#fights > 0 and ("PvP en monde ouvert — %d victoire(s), %d défaite(s)"):format(wins, losses)
+            or "PvP en monde ouvert")
+        p.pvp:SetItems(fights, m.hasAddon and "Aucun combat contre un joueur ennemi." or "N'utilise pas l'addon.")
     end
 end
 

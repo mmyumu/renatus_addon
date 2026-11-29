@@ -263,7 +263,9 @@ local function summarize(target, from, upto)
         if droppable(ev) then
             set[s - from] = true
             if not ev.del and ev.k ~= "TOMBSTONE" then
-                counts[ev.k] = (counts[ev.k] or 0) + 1
+                -- by statistic: the kind, deaths by kind (DEATH_BG...), battleground honorable
+                -- kills of an expedition (HK_BG), for the member's statistics
+                for key, n in pairs(ns.Views.StatCounts(ev)) do counts[key] = (counts[key] or 0) + n end
                 if ev.k == "LEVEL_UP" and type(ev.p.lvl) == "number" and ev.p.lvl > (lvl or 0) then lvl = ev.p.lvl end
                 if not last or ev.t > last then last = ev.t end
             end

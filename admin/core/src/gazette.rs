@@ -435,7 +435,8 @@ impl Fight {
             ),
             "DEATH" => {
                 let enemies = names_list(p.get("enemies").unwrap_or(&Value::Null));
-                let by_player = p.get("killer").and_then(|k| k.get("cl")).is_some();
+                let by_player = p.get("killer").and_then(|k| k.get("cl")).is_some()
+                    && !crate::cards::killed_by_self(e);
                 if enemies.is_empty() && !by_player {
                     return None;
                 }
@@ -998,6 +999,15 @@ pub fn build_split(ch: &Chronicle, since: f64, until: f64, split: f64) -> Brief 
                 }
                 if !s(p, "cause").is_empty() {
                     t += &format!(" ({})", s(p, "cause"));
+                }
+                // killed by their own damage (a potion bag, an explosive): worth a line
+                if crate::cards::killed_by_self(e) {
+                    let what = p
+                        .get("killer")
+                        .and_then(|k| str_of(k, "sp"))
+                        .map(|sp| format!(" : {sp}"))
+                        .unwrap_or_default();
+                    t += &format!(", tué(e) par ses propres dégâts{what} — personne d'autre n'y est pour rien");
                 }
                 let enemies = names_list(p.get("enemies").unwrap_or(&Value::Null));
                 if !enemies.is_empty() {
@@ -1980,6 +1990,40 @@ mod tests {
         let p = prompt(&brief, MAX_ARTICLES);
         assert!(p.contains("F2. ") && p.contains("« Les Crocs »") && p.contains("Gorbash"));
         assert!(p.contains("Équilibre le numéro entre les membres"));
+    }
+
+    #[test]
+    fn death_by_own_damage_is_told() {
+        let mut ch = chronicle();
+        for (id, e) in [
+            ev(
+                "A:7",
+                "A",
+                "Alice",
+                "DEATH",
+                1006,
+                json!({"lvl": 36, "killer": {"n": "sa propre main", "env": "SELF", "sp": "Sacoche de potions"}}),
+            ),
+            ev(
+                "A:8",
+                "A",
+                "Alice",
+                "DEATH",
+                1007,
+                json!({"lvl": 36, "killer": {"n": "Alice Linfame", "pl": true, "cl": "Guerrier"}}),
+            ),
+        ] {
+            ch.events.insert(id, e);
+        }
+        let brief = build(&ch, 0.0, 2000.0);
+        let own: Vec<&str> = brief
+            .facts
+            .iter()
+            .map(|f| f.text.as_str())
+            .filter(|t| t.contains("ses propres dégâts"))
+            .collect();
+        assert_eq!(own.len(), 2, "{:#?}", brief.facts);
+        assert!(own.iter().any(|t| t.contains(": Sacoche de potions")));
     }
 
     #[test]

@@ -78,20 +78,83 @@ end
 -- Members and statistics
 ------------------------------------------------------------------------
 local STAT_OF = {
-    DEATH = "deaths", BOSS_KILL = "bosses", EXPEDITION = "expeditions", ZONE_FIRST_VISIT = "zones",
-    QUEST_DONE = "quests", ANECDOTE = "anecdotes", LEVEL_UP = "levels", PVP_CLASH = "pvp",
+    DEATH = "deaths", DEATH_PVP = "deathsPvp", DEATH_BG = "deathsBg", BOSS_KILL = "bosses", EXPEDITION = "expeditions", ZONE_FIRST_VISIT = "zones",
+    QUEST_DONE = "quests", ANECDOTE = "anecdotes", LEVEL_UP = "levels", PVP_CLASH = "pvp", PVP_KILL = "pvp", HK_BG = "pvpBg",
 }
+
+local function inPvpInstance(ev) return type(ev.loc) == "table" and (ev.loc.it == "pvp" or ev.loc.it == "arena") end
+
+-- Statistic key of an event: deaths by kind, PvP victories only (honorable kills, clashes
+-- won; a lost clash is a PvP death already, or not a fact about the member).
+local function statKey(ev)
+    if ev.k == "DEATH" then return Views.DeathKind(ev) end
+    if ev.k == "PVP_KILL" and inPvpInstance(ev) then return "HK_BG" end
+    if ev.k == "PVP_CLASH" and not (type(ev.p) == "table" and ev.p.result == "win") then return nil end
+    return ev.k
+end
+
+-- What an event adds to its author's statistics: { [key] = n } (keys of STAT_OF). Battleground
+-- honorable kills come as a number on the battle's EXPEDITION. Also what a BILAN sums up.
+function Views.StatCounts(ev)
+    local out = {}
+    local key = statKey(ev)
+    if key then out[key] = 1 end
+    if ev.k == "EXPEDITION" and type(ev.p) == "table" and type(ev.p.hk) == "number" and ev.p.hk > 0 then
+        out.HK_BG = ev.p.hk
+    end
+    return out
+end
+
+-- The player who killed the author of a DEATH, or nil: a creature, the environment, or the
+-- author themself (older records: the death recap names one's own potion bag as a player).
+function Views.EnemyKiller(ev)
+    local k = type(ev.p) == "table" and ev.p.killer
+    if type(k) ~= "table" or not k.pl or k.env or type(k.n) ~= "string" then return nil end
+    if ev.n and Views.EnemyKey(k.n) == Views.EnemyKey(ev.n) then return nil end
+    return k
+end
+
+-- Kind of a death, for the member's statistics: "DEATH_BG" in a battleground or arena,
+-- "DEATH_PVP" killed by a player (or enemy players around, as on the Wanted Board),
+-- "DEATH" otherwise (creatures, falls, the unknown). Also the key a BILAN counts it under.
+function Views.DeathKind(ev)
+    if inPvpInstance(ev) then return "DEATH_BG" end
+    local p = type(ev.p) == "table" and ev.p or {}
+    if Views.EnemyKiller(ev) then return "DEATH_PVP" end
+    if type(p.enemies) == "table" and #p.enemies > 0 and type(p.killer) ~= "table" then return "DEATH_PVP" end
+    return "DEATH"
+end
+
+-- A member's open-world PvP, newest first: deaths at a player's hands (or enemy players
+-- around: Views.DeathKind), honorable kills, clashes. Battlegrounds and arenas left out.
+-- For every member (the Wanted Board shows these fights to all already).
+function Views.PvpHistory(ds, guid)
+    local out = {}
+    if not guid then return out end
+    for _, ev in ipairs(ds.events) do
+        if ev.a == guid and not inPvpInstance(ev) and type(ev.p) == "table"
+            and (ev.k == "PVP_KILL" or ev.k == "PVP_CLASH" or (ev.k == "DEATH" and Views.DeathKind(ev) == "DEATH_PVP")) then
+            out[#out + 1] = ev
+        end
+    end
+    table.sort(out, function(a, b) return (a.t or 0) > (b.t or 0) end)
+    return out
+end
+
+-- Deaths that count for titles: outside battlegrounds (dying there is the game).
+local function worldDeaths(s) return s.deaths + s.deathsPvp end
 
 -- Unofficial titles: explicit and reproducible conditions.
 Views.TITLES = {
-    { title = "Habitué du cimetière", rule = "10 morts ou plus", test = function(s) return s.deaths >= 10 end },
+    { title = "Habitué du cimetière", rule = "10 morts ou plus (hors champs de bataille)", test = function(s) return worldDeaths(s) >= 10 end },
     { title = "Explorateur infatigable", rule = "15 zones découvertes ou plus", test = function(s) return s.zones >= 15 end },
     { title = "Fléau des boss", rule = "10 boss vaincus ou plus", test = function(s) return s.bosses >= 10 end },
     { title = "Pilier d'expédition", rule = "10 expéditions ou plus", test = function(s) return s.expeditions >= 10 end },
     { title = "Conteur de la guilde", rule = "5 anecdotes ou plus", test = function(s) return s.anecdotes >= 5 end },
-    { title = "Bagarreur", rule = "5 affrontements PvP ou plus", test = function(s) return s.pvp >= 5 end },
-    { title = "Survivant improbable", rule = "niveau 20+ avec au plus 1 mort",
-        test = function(s, m) return (m.level or 0) >= 20 and s.deaths <= 1 end },
+    { title = "Bagarreur", rule = "5 affrontements PvP ou plus (victoires et morts, hors champs de bataille)",
+        test = function(s) return s.pvp + s.deathsPvp >= 5 end },
+    { title = "Survivant improbable", rule = "niveau 20+ avec au plus 1 mort (hors champs de bataille)",
+        test = function(s, m) return (m.level or 0) >= 20 and worldDeaths(s) <= 1 end },
 }
 
 function Views.TitlesOf(member)
@@ -105,7 +168,7 @@ end
 local function newMember(guid, name, class)
     return {
         guid = guid, name = name, class = class, hasAddon = true, events = {},
-        stats = { deaths = 0, bosses = 0, expeditions = 0, zones = 0, quests = 0, anecdotes = 0, levels = 0, pvp = 0 },
+        stats = { deaths = 0, deathsPvp = 0, deathsBg = 0, pvpBg = 0, bosses = 0, expeditions = 0, zones = 0, quests = 0, anecdotes = 0, levels = 0, pvp = 0 },
     }
 end
 
@@ -120,8 +183,10 @@ function Views.Members(ds)
             table.insert(list, m)
         end
         table.insert(m.events, ev) -- already sorted from most recent to oldest
-        local stat = STAT_OF[ev.k]
-        if stat then m.stats[stat] = m.stats[stat] + 1 end
+        for key, n in pairs(Views.StatCounts(ev)) do
+            local stat = STAT_OF[key]
+            if stat then m.stats[stat] = m.stats[stat] + n end
+        end
         -- Old facts summed up (Core/Compact.lua): their counts, for whoever they belong to.
         -- A member keeps their own facts on someone else's BILAN: counted once, from them.
         local target = ev.k == "BILAN" and type(ev.p) == "table" and (type(ev.p.of) == "string" and ev.p.of or ev.a)
@@ -281,8 +346,8 @@ function Views.Enemies(ds)
                 end
             end
         elseif ev.k == "DEATH" then
-            local k = type(p.killer) == "table" and p.killer or nil
-            local killerKey = k and k.pl and type(k.n) == "string" and enemyKey(k.n)
+            local k = Views.EnemyKiller(ev)
+            local killerKey = k and enemyKey(k.n)
             if killerKey then
                 -- Killed by a player: a verified defeat (combat log or death recap).
                 local e = get(k.n)
@@ -305,6 +370,13 @@ function Views.Enemies(ds)
                 end
             end
         end
+    end
+    -- Our own members are never enemies (a name misread, a duel, an older record).
+    local ours = {}
+    for _, r in ipairs(ds.roster or {}) do if type(r.name) == "string" then ours[enemyKey(r.name)] = true end end
+    for _, ev in ipairs(ds.events) do if type(ev.n) == "string" then ours[enemyKey(ev.n)] = true end end
+    for i = #list, 1, -1 do
+        if ours[list[i].key] then byKey[list[i].key] = nil; table.remove(list, i) end
     end
     -- Rival guild: every member known from the armory is listed, met or not
     -- (in game "Ladou", on the armory "Ladou Pipø"); anyone seen in that guild is flagged.

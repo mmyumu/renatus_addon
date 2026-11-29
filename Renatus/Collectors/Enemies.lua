@@ -39,12 +39,23 @@ local function isHostile(unit)
     return mine ~= nil and theirs ~= nil and mine ~= theirs
 end
 
+-- WoW Forever: UnitName gives the first name only ("Ladou"), GetPlayerInfoByGUID the full
+-- one ("Ladou Pipø"), as the death recap shows it. The full name when it extends the first.
+function Enemies.FullName(unit, name)
+    local guid = ns.Safe(try(UnitGUID, unit))
+    if type(guid) ~= "string" or not GetPlayerInfoByGUID then return name end
+    local _, _, _, _, _, full = try(GetPlayerInfoByGUID, guid)
+    full = ns.Safe(full)
+    if type(full) == "string" and #full > #name and full:sub(1, #name) == name then return full end
+    return name
+end
+
 local function remember(unit, name, guild)
     if not isHostile(unit) then return nil end
     local level = try(UnitLevel, unit)
     local className, class = try(UnitClass, unit)
     hostile[name] = { t = now(), level = (level and level > 0) and level or nil, race = try(UnitRace, unit),
-        class = class, className = className, guild = guild }
+        class = class, className = className, guild = guild, full = Enemies.FullName(unit, name) }
     return hostile[name]
 end
 
@@ -57,7 +68,7 @@ local function spotted(unit, name, guild, info, isRival)
         local className, class = try(UnitClass, unit)
         info = { level = (level and level > 0) and level or nil, class = class, className = className }
     end
-    ns.EventBus.Publish("ENEMY_SPOTTED", { name = name, guild = guild, level = info.level, class = info.class,
+    ns.EventBus.Publish("ENEMY_SPOTTED", { name = (info and info.full) or name, guild = guild, level = info.level, class = info.class,
         className = info.className, rival = isRival or nil })
 end
 
@@ -82,7 +93,7 @@ function Enemies.Observe(unit)
     local race = try(UnitRace, unit)
     local _, class = try(UnitClass, unit)
     return ns.Store.Add("ENEMY_SEEN", {
-        name = name, realm = (realm and realm ~= "") and realm or nil, guild = guild,
+        name = (info and info.full) or Enemies.FullName(unit, name), realm = (realm and realm ~= "") and realm or nil, guild = guild,
         level = level, race = race, class = class,
         pvp = try(UnitIsPVP, unit) or nil,
     })
@@ -91,7 +102,7 @@ end
 -- What was seen of an enemy player in the last minutes (any guild), or nil.
 function Enemies.Known(name)
     if type(name) ~= "string" then return nil end
-    local info = hostile[name] or hostile[name:match("^([^%-]+)") or name]
+    local info = hostile[name] or hostile[name:match("^([^%-]+)") or name] or hostile[name:match("^(%S+)") or name]
     if info and now() - info.t <= Enemies.HOSTILE_TTL then return info end
 end
 
@@ -208,12 +219,16 @@ end
 
 -- Records a kill; name may be nil (kill counted by the game but not announced).
 function Enemies.RecordKill(name, prov)
-    if inBattleground() then return nil end -- battlegrounds: summed up by the expedition
     local t = now()
     if name then
         if lastKill[name] and t - lastKill[name] < 60 then return nil end
         lastKill[name] = t
         deadSeen[name] = nil
+    end
+    -- Battlegrounds and arenas: no event, a number on the expedition (Collectors/Expedition.lua).
+    if inBattleground() then
+        if ns.Expedition then ns.Expedition.CountHonor() end
+        return nil
     end
     local info = name and hostile[name]
     if info and t - info.t > Enemies.HOSTILE_TTL then info = nil end
@@ -222,7 +237,7 @@ function Enemies.RecordKill(name, prov)
         Enemies.Observe("target")
         info = hostile[name]
     end
-    local p = { name = name }
+    local p = { name = info and info.full or name }
     if info then
         p.level, p.race, p.class, p.className, p.guild = info.level, info.race, info.class, info.className, info.guild
     end

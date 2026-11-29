@@ -90,6 +90,7 @@ local TYPES = {
             local bits = {}
             if p.duration then table.insert(bits, math.floor(p.duration / 60) .. " min") end
             if p.bosses and p.bosses > 0 then table.insert(bits, p.bosses .. " boss") end
+            if p.hk and p.hk > 0 then table.insert(bits, p.hk .. " victoire(s) honorable(s)") end
             if p.deaths and p.deaths > 0 then table.insert(bits, p.deaths .. " mort(s)") end
             if #bits > 0 then s = s .. " (" .. table.concat(bits, ", ") .. ")" end
             return s

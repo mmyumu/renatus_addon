@@ -25,14 +25,18 @@ local SPELL = { SPELL_DAMAGE = true, SPELL_PERIODIC_DAMAGE = true, RANGE_DAMAGE 
 local ENV = {
     Falling = "une chute", Drowning = "la noyade", Fatigue = "l'épuisement",
     Fire = "le feu", Lava = "la lave", Slime = "la vase",
+    SELF = "sa propre main",   -- own damage (an explosive, a potion bag...): not a killer
 }
 
 local function isPlayerGuid(guid) return type(guid) == "string" and guid:find("^Player%-") ~= nil end
 
 -- Describes a source: name, and for a player class, race, realm.
 local function describe(guid, name, spell, amount, overkill, env, src)
+    -- The player's own damage, as the death recap names it: never a player killer.
+    if not env and guid and guid == (myGuid or try(UnitGUID, "player")) then env = "SELF" end
     if env then
-        return { env = env, n = ENV[env] or string.lower(tostring(env)), dmg = amount, src = src }
+        return { env = env, n = ENV[env] or string.lower(tostring(env)), dmg = amount, src = src,
+            sp = env == "SELF" and spell or nil }
     end
     if not name or name == "" then return nil end
     local k = { n = name, sp = spell, dmg = amount, src = src }

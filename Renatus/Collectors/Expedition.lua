@@ -120,6 +120,7 @@ local function close(finish, estimated)
         key = st.key, type = st.kind, start = st.start, finish = finish, duration = duration,
         inst = st.iname, iid = st.iid, others = st.others > 0 and st.others or nil,
         bosses = c.bosses, deaths = c.deaths, quests = c.quests, zones = c.zones, levels = c.levels,
+        hk = c.hk,
         bossNames = #st.bosses > 0 and st.bosses or nil,
     }, {
         t = st.start, loc = st.loc, pt = #pt > 0 and pt or nil,
@@ -178,6 +179,14 @@ local function onChronicleEvent(ev)
         st.counts[counter] = (st.counts[counter] or 0) + 1
         if ev.k == "BOSS_KILL" and ev.p.name and #st.bosses < 10 then table.insert(st.bosses, ev.p.name) end
     end
+end
+
+-- An honorable kill in a battleground or arena (Collectors/Enemies.lua): only counted here.
+function Exp.CountHonor()
+    local st = state()
+    if not st or st.kind ~= "PVP" then return end
+    st.last = now()
+    st.counts.hk = (st.counts.hk or 0) + 1
 end
 
 function Exp:OnLogin()

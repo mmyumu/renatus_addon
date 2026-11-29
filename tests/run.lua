@@ -550,22 +550,50 @@ test("tous les onglets s'ouvrent (demo) et se remplissent", function()
     assert(#f.containers.members.list.items >= 9, "membres")
 end)
 
-test("membres : les derniers faits des autres ne s'affichent pas (pas de spoiler de la gazette)", function()
+test("membres : morts et victoires honorables separees entre monde ouvert et champs de bataille", function()
     local ns = boot({ specIndex = 1, roster = { { name = "Testeur", rank = 1 }, { name = "Bob", rank = 5 } } })
-    ns.char.privacy.progression = "G"
-    Stub.fire("PLAYER_LEVEL_UP", 21)
-    local guid = "Player-1-BOB"
-    ns.Store.Insert({ v = 1, id = guid .. ":1", a = guid, n = "Bob", s = 1, k = "LEVEL_UP", t = 1000, vis = "G",
-        g = ns.Context.GuildKey(), p = { lvl = 40 } })
+    local guid, s = "Player-1-BOB", 0
+    local function death(p, loc)
+        s = s + 1
+        ns.Store.Insert({ v = 1, id = guid .. ":" .. s, a = guid, n = "Bob", s = s, k = "DEATH", t = 1000 + s, vis = "G",
+            g = ns.Context.GuildKey(), p = p, loc = loc })
+    end
+    death({ lvl = 30, killer = { n = "Loup affamé", npc = 299 } })
+    death({ lvl = 30 })
+    death({ lvl = 30, killer = { n = "Gorbash", pl = true } })
+    death({ lvl = 30, enemies = { "Ladou" } })
+    death({ lvl = 30, killer = { n = "Gorbash", pl = true } }, { z = "Goulet des Chanteguerres", it = "pvp" })
+    death({ lvl = 30 }, { z = "Arène", it = "arena" })
+    death({ lvl = 30, killer = { n = "Ours", npc = 1 } }, { z = "Goulet des Chanteguerres", it = "pvp" })
+    local function fact(k, p)
+        s = s + 1
+        ns.Store.Insert({ v = 1, id = guid .. ":" .. s, a = guid, n = "Bob", s = s, k = k, t = 1000 + s, vis = "G",
+            g = ns.Context.GuildKey(), p = p })
+    end
+    fact("PVP_KILL", { race = "Orc" })
+    fact("EXPEDITION", { type = "PVP", inst = "Goulet des Chanteguerres", hk = 7 })
+    fact("EXPEDITION", { type = "PVP", inst = "Goulet des Chanteguerres", hk = 3 })
+    fact("PVP_CLASH", { name = "Gorbash", enemy = "Gorbash", result = "win" })
+    fact("PVP_CLASH", { name = "Gorbash", enemy = "Gorbash", result = "loss" })
+    local bob
+    for _, m in ipairs(ns.Views.Members(ns.Store.Dataset())) do if m.name == "Bob" then bob = m end end
+    eq(bob.stats.pvp, 2, "victoires PvP : victoire honorable et affrontement gagne")
+    eq(bob.stats.pvpBg, 10, "victoires honorables en champ de bataille")
+    eq(bob.stats.deaths, 2, "PvE"); eq(bob.stats.deathsPvp, 2, "PvP"); eq(bob.stats.deathsBg, 3, "BG")
     ns.UI.Open("members")
     local c = RenatusMainFrame.containers.members
     c.selected = "Bob"; c:Refresh()
-    local p = c.profile
-    local text = p.recent[1]:GetText() or ""
-    assert(text:find("gazette"), text)
-    c.selected = "Testeur"; c:Refresh()
-    text = p.recent[1]:GetText() or ""
-    assert(text:find("21"), text)
+    local st = c.profile.stats
+    eq(st.pvpBg.value:GetText(), 10); eq(st.deaths.value:GetText(), 2); eq(st.deathsPvp.value:GetText(), 2); eq(st.deathsBg.value:GetText(), 3)
+    eq(c.profile.recent, nil, "plus de derniers faits marquants")
+    -- open-world PvP history: no battleground, newest first
+    local items = c.profile.pvp.items
+    eq(#items, 5, "2 morts PvP, 1 victoire honorable, 2 affrontements")
+    for _, ev in ipairs(items) do assert(not (ev.loc and ev.loc.it), "pas de champ de bataille") end
+    eq(items[1].k, "PVP_CLASH"); eq(items[#items].k, "DEATH")
+    local row = c.profile.pvp.rows[#items].text:GetText()
+    assert(row:find("Tué par Gorbash"), row)
+    assert(c.profile.pvpTitle:GetText():find("2 victoire%(s%), 3 défaite%(s%)"), c.profile.pvpTitle:GetText())
 end)
 
 test("tableau de chasse : affiches, registre, fiche", function()
@@ -1613,6 +1641,23 @@ test("victoire honorable : modele du message, toutes langues", function()
     eq(ns.EnemyWatch.HonorPattern(nil), nil)
 end)
 
+test("noms complets (WoW Forever) : repere et victoire honorable gardent le nom de famille", function()
+    withPvpApi()
+    local gorbash = { name = "Gorbash", guid = "Player-9-GORB", guild = "Les Crocs de Sang", level = 25, race = "Orc", class = "WARRIOR" }
+    local ns = boot({ specIndex = 1, units = { target = gorbash },
+        players = { ["Player-9-GORB"] = { name = "Gorbash Pipø", cl = "Guerrier", c = "WARRIOR", ra = "Orc" } } })
+    ns.char.rivalGuild = "Les Crocs de Sang"
+    ns.char.privacy.pvp = "G"
+    Stub.fire("PLAYER_TARGET_CHANGED")
+    eq(eventsOf(ns, "ENEMY_SEEN")[1].p.name, "Gorbash Pipø")
+    Stub.fire("CHAT_MSG_COMBAT_HONOR_GAIN", "Gorbash meurt (victoire honorable : Soldat). Vous gagnez 12 points d'honneur.")
+    eq(eventsOf(ns, "PVP_KILL")[1].p.name, "Gorbash Pipø")
+    eq(ns.EnemyWatch.Known("Gorbash Pipø").guild, "Les Crocs de Sang", "le tueur au nom complet retrouve")
+    local enemies = ns.Views.Enemies(ns.Store.Dataset())
+    eq(#enemies, 1); eq(enemies[1].display, "Gorbash Pipø")
+    withoutPvpApi()
+end)
+
 test("victoire honorable sur un rival : nomme, compte dans sa fiche", function()
     withPvpApi()
     local ns = boot({ specIndex = 1, units = { target = GORBASH } })
@@ -1707,13 +1752,22 @@ test("victoire honorable : compteur inconnu a la connexion, la premiere victoire
     withoutPvpApi()
 end)
 
-test("victoire honorable : rien en champ de bataille ; compteur sans message = deduite", function()
+test("victoire honorable : comptee sur la bataille en champ de bataille ; compteur sans message = deduite", function()
     local api = withPvpApi(3)
     local ns, S = boot({ specIndex = 1, instance = { type = "pvp", name = "Goulet", iid = 489 } })
+    Stub.fire("PLAYER_ENTERING_WORLD")
     Stub.fire("CHAT_MSG_COMBAT_HONOR_GAIN", "Gorbash meurt (victoire honorable : Soldat). Vous gagnez 12 points d'honneur.")
     eq(#eventsOf(ns, "PVP_KILL"), 0, "champ de bataille")
+    local st = ns.char.expedition
+    assert(st and st.kind == "PVP", "bataille en cours")
+    eq(st.counts.hk, 1, "comptee sur la bataille")
     Stub.advance(10)
     S.instance = nil
+    ns.Expedition:Evaluate()
+    Stub.advance(ns.Expedition.REENTRY)
+    ns.Expedition:Evaluate()
+    local exp = eventsOf(ns, "EXPEDITION")
+    eq(#exp, 1); eq(exp[1].p.hk, 1, "victoires honorables de la bataille")
     api.kills = 4
     Stub.fire("PLAYER_PVP_KILLS_CHANGED")
     Stub.advance(3)
@@ -2425,6 +2479,28 @@ test("mort : le tueur vu juste avant donne sa guilde, il compte pour la guilde r
     assert(byKey["lumineux"].rival, "membre de la guilde rivale")
     eq(byKey["lumineux"].level, 31)
     withoutPvpApi()
+end)
+
+test("mort : ses propres degats (sacoche de potions) ne font pas de soi un tueur PvP", function()
+    local ns, S = boot({ specIndex = 1, players = PLAYERS, recap = true, roster = { { name = "Testeur", rank = 1 } } })
+    S.recap = { { timestamp = 103, event = "SPELL_DAMAGE", sourceGUID = S.me.guid, sourceName = "Testeur Linfame",
+        spellName = "Sacoche de potions", amount = 248, overkill = 159 } }
+    Stub.fire("PLAYER_DEAD")
+    local ev = eventsOf(ns, "DEATH")[1]
+    eq(ev.p.killer.env, "SELF"); eq(ev.p.killer.pl, nil); eq(ev.p.killer.sp, "Sacoche de potions")
+    eq(ns.Views.DeathKind(ev), "DEATH")
+    assert(ns.Types.Describe(ev, false):find("victime de sa propre main"), ns.Types.Describe(ev, false))
+    -- an older record (killer = oneself as a player), or a guild member: never on the register
+    ns.Store.Insert({ v = 1, id = "Player-1-GLU:1", a = "Player-1-GLU", n = "Glubablok", s = 1, k = "DEATH", t = 1000, prov = "OBS",
+        vis = "G", g = ns.Context.GuildKey(), p = { lvl = 36, killer = { n = "Glubablok Linfame", pl = true, src = "recap" } } })
+    ns.Store.Insert({ v = 1, id = "Player-1-BOB:1", a = "Player-1-BOB", n = "Bob", s = 1, k = "DEATH", t = 1001, prov = "OBS",
+        vis = "G", g = ns.Context.GuildKey(), p = { lvl = 30, killer = { n = "Testeur Linfame", pl = true, src = "recap" } } })
+    local ds = ns.Store.Dataset()
+    local _, byKey = ns.Views.Enemies(ds)
+    eq(byKey["glubablok"], nil, "tue par soi-meme"); eq(byKey["testeur"], nil, "membre de la guilde")
+    for _, m in ipairs(ns.Views.Members(ds)) do
+        if m.name == "Glubablok" then eq(m.stats.deathsPvp, 0); eq(m.stats.deaths, 1) end
+    end
 end)
 
 test("mort : recapitulatif vide au moment de la mort, relu une seconde apres", function()
@@ -4312,27 +4388,29 @@ test("bilan : les faits anciens d'un membre resumes, compteurs, titres et booste
     for _, cat in ipairs({ "combat", "progression", "exploration", "pvp", "anecdote" }) do ns.char.privacy[cat] = "G" end
     ownFacts(ns, "QUEST_DONE", 230, 120, function(i) return { title = "Quete " .. i } end)
     ownFacts(ns, "DEATH", 12, 110, function() return { lvl = 20 } end)
+    for _, ev in ipairs(ownFacts(ns, "DEATH", 2, 110, function() return { lvl = 20 } end)) do ev.loc = { z = "Goulet", it = "pvp" } end
+    ownFacts(ns, "EXPEDITION", 1, 110, function() return { type = "PVP", hk = 4 } end)
     local hunt = ownFacts(ns, "DEATH", 1, 110, function() return { lvl = 20, enemies = { "Ladou" } } end)[1]
     local story = ns.Store.Add("ANECDOTE", { title = "Le jour ou" }, { vis = "G", prov = "MAN", t = 1795000000 - 105 * DAY })
     local booster = ns.Store.Add("BOOSTER_OPEN", { n = 1, cards = { "B:1" } }, { vis = "G", t = 1795000000 - 104 * DAY })
     ownFacts(ns, "QUEST_DONE", 5, 1)  -- recent: stays
     local before = ns.Store.Dataset()
     local m0 = ns.Views.Members(before)[1]
-    eq(m0.stats.quests, 235); eq(m0.stats.deaths, 13)
+    eq(m0.stats.quests, 235); eq(m0.stats.deaths, 12); eq(m0.stats.deathsPvp, 1); eq(m0.stats.deathsBg, 2); eq(m0.stats.pvpBg, 4)
     local boosters0, opened0 = before.boosters, before.boostersOpened
     local count0 = ns.Store.Count()
     local out = ns.Compact.Run()
     eq(#out, 1, "un bilan")
     local b = out[1]
-    eq(b.k, "BILAN"); eq(b.vis, "G"); eq(b.p.from, 1); eq(b.p.n.QUEST_DONE, 230); eq(b.p.n.DEATH, 12)
+    eq(b.k, "BILAN"); eq(b.vis, "G"); eq(b.p.from, 1); eq(b.p.n.QUEST_DONE, 230); eq(b.p.n.DEATH, 12); eq(b.p.n.DEATH_BG, 2); eq(b.p.n.HK_BG, 4); eq(b.p.n.EXPEDITION, 1)
     assert(b.p.boost and b.p.boost.d, "instantane des boosters")
-    eq(ns.Store.Count(), count0 - 242 + 1, "faits resumes retires")
+    eq(ns.Store.Count(), count0 - 245 + 1, "faits resumes retires")
     assert(ns.db.events[hunt.id], "mort face a un ennemi gardee (tableau de chasse)")
     assert(ns.db.events[story.id], "ecrit a la main : garde")
     assert(ns.db.events[booster.id], "booster garde (collection)")
     local after = ns.Store.Dataset()
     local m1 = ns.Views.Members(after)[1]
-    eq(m1.stats.quests, 235); eq(m1.stats.deaths, 13)
+    eq(m1.stats.quests, 235); eq(m1.stats.deaths, 12); eq(m1.stats.deathsPvp, 1); eq(m1.stats.deathsBg, 2); eq(m1.stats.pvpBg, 4)
     eq(after.boosters, boosters0, "boosters disponibles inchanges")
     eq(after.boostersOpened, opened0)
     local vec = ns.Sync.Vector()[ALICE.guid]
