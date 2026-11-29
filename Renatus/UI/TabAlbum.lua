@@ -225,7 +225,9 @@ local function unitOf(guid)
     for i = 1, 40 do tokens[#tokens + 1] = "raid" .. i end
     for _, unit in ipairs(tokens) do
         local ok, g = pcall(UnitGUID, unit)
-        if ok and g == guid then return unit end
+        -- a secret GUID (Midnight restrictions: some targets, in combat or instance) cannot
+        -- even be compared without erroring: such a unit is skipped
+        if ok and ns.Safe(g) == guid then return unit end
     end
     return nil
 end
@@ -855,6 +857,7 @@ local function showReveal(cards, collection, opts)
     r.onClose = opts.onClose   -- called once the window is closed (not on "Cartes suivantes")
     r.preview = opts.preview   -- unpublished cards: not shared in the chat
     r.more:SetShown(opts.onNext ~= nil)
+    r.more:SetLabel(opts.nextLabel or "Cartes suivantes")
     local centerX = (r:GetWidth() - CARD_W) / 2
     local centerY = (slotY(1) + slotY(Album.BOOSTER_SIZE)) / 2   -- the pack, between the rows
 
@@ -1101,28 +1104,54 @@ local function build(c)
     c.progress = UI.Text(c, 11, UI.C.dim)
     c.progress:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -3)
 
-    c.booster = UI.Button(c, "Ouvrir un booster", 170, 26, function()
+    -- Opens `count` boosters (capped by the stock): all are recorded at once, then revealed
+    -- one after the other ("Booster suivant").
+    local function openBoosters(count)
         local ds = ns.Store.Dataset()
-        if (ds.boosters or 0) <= 0 then return end
+        count = math.min(count, ds.boosters or 0)
+        if count <= 0 then return end
         UI.cardProfiles = ds.profiles or {}
         local cards = Album.Catalogue(ds)
-        local n = (ds.boostersOpened or 0) + 1
         local rule = Album.Rule(ds.isDemo and Album.DEFAULT_RULE or ns.GuildConfig.Boosters())
-        local got = Album.BoosterContents(cards, ds.me .. ":booster:" .. n, rule.shiny)
-        if ds.isDemo then
-            ds.boostersOpened, ds.boosters = n, ds.boosters - 1
-            for _, card in ipairs(got) do ds.collection[card.id] = (ds.collection[card.id] or 0) + 1 end
-        else
-            local ids = {}
-            for i, card in ipairs(got) do ids[i] = card.id end
-            ns.Store.Add("BOOSTER_OPEN", { n = n, cards = ids, cv = cards.version }, { keep = true, noExp = true, loc = {} })
-            ds = ns.Store.Dataset()
+        local before = {}
+        for id, nb in pairs(ds.collection or {}) do before[id] = nb end
+        local base, packs = ds.boostersOpened or 0, {}
+        for k = 1, count do
+            local n = base + k
+            local got = Album.BoosterContents(cards, ds.me .. ":booster:" .. n, rule.shiny)
+            packs[k] = got
+            if ds.isDemo then
+                ds.boostersOpened, ds.boosters = n, ds.boosters - 1
+                for _, card in ipairs(got) do ds.collection[card.id] = (ds.collection[card.id] or 0) + 1 end
+            else
+                local ids = {}
+                for i, card in ipairs(got) do ids[i] = card.id end
+                ns.Store.Add("BOOSTER_OPEN", { n = n, cards = ids, cv = cards.version }, { keep = true, noExp = true, loc = {} })
+            end
         end
-        c.reveal = showReveal(got, ds.collection)
+        if not ds.isDemo then ds = ns.Store.Dataset() end
+        -- each reveal counts the copies up to its own booster, so "NOUVEAU" marks the
+        -- first copy only, even when a later booster holds the same card
+        local counts = before
+        local function show(k)
+            for _, card in ipairs(packs[k]) do counts[card.id] = (counts[card.id] or 0) + 1 end
+            c.reveal = showReveal(packs[k], counts, {
+                title = count > 1 and ("Booster %d / %d"):format(k, count) or nil,
+                onNext = k < count and function() show(k + 1) end or nil,
+                nextLabel = "Booster suivant",
+            })
+        end
+        show(1)
         c:Refresh()
         UI.Notifier:Refresh(ds)
-    end)
+    end
+
+    c.booster = UI.Button(c, "Ouvrir un booster", 150, 26, function() openBoosters(1) end)
     c.booster:SetPoint("TOPRIGHT", -4, -6)
+    -- shown from two boosters in stock (see Refresh)
+    c.openAll = UI.Button(c, "Tout ouvrir", 84, 26, function() openBoosters(math.huge) end)
+    c.openAll:SetPoint("RIGHT", c.booster, "LEFT", -6, 0)
+    UI.Tooltip(c.openAll, "Tout ouvrir", { "Ouvre tous tes boosters d'un coup, puis les montre l'un après l'autre." })
 
     -- Trades (UI/Trade.lua), with a pip for the offers waiting for an answer.
     c.trades = UI.Button(c, "Échanges", 96, 26, function() UI.ShowTrades() end)
@@ -1146,7 +1175,8 @@ local function build(c)
     c.who:SetPoint("RIGHT", c.trades, "LEFT", -6, 0)
     c.who:SetValue("")
     -- the counts line stops before the header controls (never under them)
-    c.progress:SetWidth(UI.CONTENT_W - 4 - 170 - 6 - 96 - 6 - 130 - 12)
+    c.progressW = UI.CONTENT_W - 4 - 150 - 6 - 96 - 6 - 130 - 12   -- without "Tout ouvrir"
+    c.progress:SetWidth(c.progressW)
     c.progress:SetWordWrap(false)
     UI.Tooltip(c.who, "Collection", { "Regarde la collection d'un autre membre : clique une de ses cartes pour la lui demander en échange." })
     UI.Tooltip(c.booster, function()
@@ -1384,6 +1414,13 @@ local function build(c)
         local nb = ds.boosters or 0
         self.booster:SetLabel("Ouvrir un booster (" .. nb .. ")")
         self.booster:SetDisabled(nb <= 0 or self.viewing ~= nil)
+        -- "Tout ouvrir" sits between the trades and the booster button, the header
+        -- controls shift left and the counts line gives it room
+        local all = nb >= 2 and self.viewing == nil
+        self.openAll:SetShown(all)
+        self.trades:ClearAllPoints()
+        self.trades:SetPoint("RIGHT", all and self.openAll or self.booster, "LEFT", -6, 0)
+        self.progress:SetWidth(self.progressW - (all and 84 + 6 or 0))
         local incoming = ds.isDemo and 0 or #ns.Trade.Incoming(ds)
         self.trades.badge:Set(incoming > 0 and incoming or nil)
         if self.viewing then

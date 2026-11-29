@@ -2921,6 +2921,29 @@ test("album : boosters gagnes (jour joue, niveau), ouverture enregistree, serie 
     eq(total, 10)
 end)
 
+test("album : tout ouvrir enregistre tous les boosters, montres l'un apres l'autre", function()
+    local ns = boot({ specIndex = 1 })
+    Stub.fire("PLAYER_LEVEL_UP", 21)
+    ns.UI.Open("album")
+    local c = RenatusMainFrame.containers.album
+    assert(c.openAll:IsShown(), "visible avec 2 boosters")
+    c.openAll:Click()
+    local opens = eventsOf(ns, "BOOSTER_OPEN")
+    eq(#opens, 2)
+    local seen = {}
+    for _, ev in ipairs(opens) do seen[ev.p.n] = true end
+    assert(seen[1] and seen[2], "numeros 1 et 2")
+    local ds = ns.Store.Dataset()
+    eq(ds.boosters, 0); eq(ds.boostersOpened, 2)
+    assert(not c.openAll:IsShown(), "cache sans booster")
+    local r = c.reveal
+    eq(r.title:GetText(), "Booster 1 / 2")
+    assert(r.more:IsShown(), "booster suivant")
+    r.more:Click()
+    eq(r.title:GetText(), "Booster 2 / 2")
+    assert(not r.more:IsShown(), "dernier booster")
+end)
+
 test("album : regle des boosters par jour, une nouvelle regle ne reprend rien", function()
     local ns = boot({ specIndex = 1 })
     local A = ns.Album

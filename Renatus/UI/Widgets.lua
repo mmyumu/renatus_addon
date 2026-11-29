@@ -476,7 +476,8 @@ function UI.Dropdown(parent, width, options, onSelect)
         m.owner = self
         m:ClearAllPoints()
         m:SetPoint("TOPLEFT", self, "BOTTOMLEFT", 0, -2)
-        m:SetSize(self:GetWidth(), #opts * 20 + 6)
+        -- the menu grows to fit its longest label (member names can be long)
+        local width = self:GetWidth()
         for i, o in ipairs(opts) do
             local b = m.buttons[i]
             if not b then
@@ -494,6 +495,7 @@ function UI.Dropdown(parent, width, options, onSelect)
             b:SetPoint("TOPLEFT", 4, -3 - (i - 1) * 20)
             b:SetPoint("RIGHT", -4, 0)
             b.text:SetText(o.label)
+            width = math.max(width, math.ceil(b.text:GetStringWidth()) + 24)
             if o.value == self.value then b.text:SetTextColor(1, 0.82, 0) else b.text:SetTextColor(0.92, 0.88, 0.78) end
             b:SetScript("OnClick", function()
                 m:Hide()
@@ -503,6 +505,7 @@ function UI.Dropdown(parent, width, options, onSelect)
             b:Show()
         end
         for i = #opts + 1, #m.buttons do m.buttons[i]:Hide() end
+        m:SetSize(width, #opts * 20 + 6)
         m:Show()
     end)
     return d
