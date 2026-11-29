@@ -158,6 +158,7 @@ fn count_of(unit: &'static str) -> fn(f64) -> String {
         "espèces" => |v| format!("{v} espèce(s)"),
         "contrées" => |v| format!("{v} contrée(s)"),
         "sauts" => |v| format!("{v} sauts"),
+        "poissons" => |v| format!("{v} poisson(s)"),
         "cuites" => |v| format!("{v} cuite(s)"),
         "boss" => |v| format!("{v} boss"),
         _ => |v| format!("{v}"),
@@ -284,6 +285,20 @@ fn metrics(inp: &Input) -> Vec<Metric> {
             2.0,
             "cuites",
             daily(inp, "COUNTERS", Some("drunk")),
+        ),
+        m(
+            "le plus de poissons pêchés en une journée",
+            false,
+            30.0,
+            "poissons",
+            daily(inp, "COUNTERS", Some("fish")),
+        ),
+        m(
+            "le plus de poissons échappés en une journée",
+            true,
+            5.0,
+            "poissons",
+            daily(inp, "COUNTERS", Some("fishLost")),
         ),
         m(
             "le plus de morts en une seule expédition",

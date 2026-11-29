@@ -5,6 +5,8 @@
 --   spirit   visits to the spirit healer (CONFIRM_XP_LOSS)
 --   bagfull  "inventory full" errors (at most one per 10 s)
 --   fish     fish caught (loot window opened by fishing)
+--   fishLost a fish that got away (struck too late)
+--   fishEarly a strike with nothing on the line (struck too early)
 --   hearth   hearthstone uses (spell 8690)
 --   earned, spent  copper earned and spent
 --   emotes   { { e = "SLAP", to = "Name", n = 3 }, ... }: emotes aimed at guild members
@@ -81,9 +83,21 @@ function Counters.OnSystem(_, msg)
 end
 
 local lastFull = -math.huge
+-- Fishing mishaps (string names differ between clients).
+local function isMsg(msg, ...)
+    for i = 1, select("#", ...) do
+        local s = _G[select(i, ...)]
+        if type(s) == "string" and msg == s then return true end
+    end
+    return false
+end
+
 function Counters.OnError(_, _, msg)
     msg = ns.Safe(msg)
-    if msg == nil or msg ~= _G.ERR_INV_FULL then return end
+    if type(msg) ~= "string" then return end
+    if isMsg(msg, "ERR_FISH_ESCAPED", "FISH_ESCAPED") then return Counters.Bump("fishLost") end
+    if isMsg(msg, "ERR_FISH_NOT_HOOKED", "FISH_NOT_HOOKED") then return Counters.Bump("fishEarly") end
+    if msg ~= _G.ERR_INV_FULL then return end
     if GetTime() - lastFull < Counters.BAGFULL_GAP then return end
     lastFull = GetTime()
     Counters.Bump("bagfull")

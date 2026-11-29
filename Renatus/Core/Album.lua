@@ -32,6 +32,7 @@ Album.SERIES = {
     { key = "faits", label = "Faits divers", family = "guild" },
     { key = "sworn", label = "Avis de recherche", family = "guild" },
     { key = "butin", label = "Butin", family = "guild" },
+    { key = "peche", label = "Pêche", family = "guild" },
     { key = "mobs", label = "Bestiaire de la guilde", family = "guild" },
     { key = "terreurs", label = "Terreurs", family = "guild" },
     { key = "legends", label = "Légendes", family = "guild" },

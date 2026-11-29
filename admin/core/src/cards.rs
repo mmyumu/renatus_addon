@@ -768,6 +768,39 @@ pub fn rules(ch: &Chronicle, published: &HashSet<String>) -> Vec<Candidate> {
                     },
                 );
             }
+            // Fishing (Collectors/Crafts.lua): the first one in the guild to fish an odd
+            // catch up, junk (an old boot) or better than a fish.
+            Some("FISH_CATCH") => {
+                let item = p.get("id").and_then(Value::as_i64).filter(|i| *i > 0);
+                let Some(name) = str_of(p, "item").filter(|x| !x.is_empty()) else {
+                    continue;
+                };
+                let junk = num_of(p, "q") <= 0.0;
+                let key = item.map_or_else(|| name.to_lowercase(), |i| i.to_string());
+                fact(
+                    format!("F:{key}"),
+                    "peche",
+                    match num_of(p, "q") as i64 {
+                        4.. => "epic",
+                        3 => "rare",
+                        _ => "uncommon",
+                    },
+                    name.to_string(),
+                    if junk {
+                        format!("Repêché par {n}. Ça ne se mange pas, mais ça se raconte.")
+                    } else {
+                        format!("Pêché par {n}. Il a fallu du doigté.")
+                    },
+                    "Trade_Fishing",
+                    if junk {
+                        format!("{n} est le premier de la guilde à remonter « {name} » au bout de sa ligne.")
+                    } else {
+                        format!("{n} est le premier de la guilde à pêcher « {name} ».")
+                    },
+                    None,
+                    Art { npc: None, item },
+                );
+            }
             Some("ENEMY_SEEN") | Some("PVP_CLASH") => {
                 if let Some(name) = str_of(p, "name") {
                     let entry = met.entry(first_name(name)).or_insert((
@@ -1157,6 +1190,9 @@ mod tests {
                 ["P-A:4"] = { ["id"] = "P-A:4", ["a"] = "P-A", ["n"] = "Dakey", ["k"] = "DEATH", ["t"] = 13, ["vis"] = "G", ["p"] = { ["killer"] = { ["n"] = "Edwin VanCleef", ["pl"] = true } } },
                 ["P-A:5"] = { ["id"] = "P-A:5", ["a"] = "P-A", ["n"] = "Dakey", ["k"] = "RARE_ITEM", ["t"] = 14, ["vis"] = "G", ["p"] = { ["item"] = "Lame de Cruel", ["id"] = 5191, ["q"] = 4 } },
                 ["P-B:1"] = { ["id"] = "P-B:1", ["a"] = "P-B", ["n"] = "Bob", ["k"] = "RARE_ITEM", ["t"] = 15, ["vis"] = "G", ["p"] = { ["item"] = "Lame de Cruel", ["id"] = 5191, ["q"] = 4 } },
+                ["P-B:7"] = { ["id"] = "P-B:7", ["a"] = "P-B", ["n"] = "Bob", ["k"] = "FISH_CATCH", ["t"] = 22, ["vis"] = "G", ["p"] = { ["item"] = "Vieille botte", ["id"] = 6145, ["q"] = 0 } },
+                ["P-A:8"] = { ["id"] = "P-A:8", ["a"] = "P-A", ["n"] = "Dakey", ["k"] = "FISH_CATCH", ["t"] = 23, ["vis"] = "G", ["p"] = { ["item"] = "Vieille botte", ["id"] = 6145, ["q"] = 0 } },
+                ["P-A:9"] = { ["id"] = "P-A:9", ["a"] = "P-A", ["n"] = "Dakey", ["k"] = "FISH_CATCH", ["t"] = 24, ["vis"] = "G", ["p"] = { ["item"] = "Coffre de pêcheur", ["q"] = 3 } },
             } }"#,
         )
         .unwrap();
@@ -1229,6 +1265,18 @@ mod tests {
             "the first one only"
         );
         assert!(item.text.contains("Dakey"));
+        // fishing: the first one to fish an odd catch up, by item id or else by name
+        let boot = cards.iter().find(|c| c.id == "F:6145").unwrap();
+        assert_eq!(
+            (boot.series, boot.rarity, boot.art.item),
+            ("peche", "uncommon", Some(6145))
+        );
+        assert!(boot.text.contains("Bob") && !boot.text.contains("Dakey"));
+        let chest = cards
+            .iter()
+            .find(|c| c.id == "F:coffre de pêcheur")
+            .unwrap();
+        assert_eq!((chest.rarity, chest.art.item), ("rare", None));
         let set = items(&cards, "E1", 0);
         let all: Vec<&Value> = set
             .iter()

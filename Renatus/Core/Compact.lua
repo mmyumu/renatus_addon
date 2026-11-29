@@ -39,7 +39,7 @@ local FACTS = {
     QUEST_DONE = true, MOB_KILL = true, ZONE_FIRST_VISIT = true, DEATH = true, BOSS_KILL = true,
     EXPEDITION = true, RARE_ITEM = true, LEVEL_UP = true, PROFESSION = true, REPUTATION = true,
     MONEY = true, MOUNT = true, HEARTH_BIND = true, NEAR_DEATH = true, RESCUED = true,
-    ROLL_EXTREME = true, DUEL = true, COUNTERS = true, VOTE = true,
+    ROLL_EXTREME = true, DUEL = true, COUNTERS = true, VOTE = true, FISH_CATCH = true,
 }
 Compact.FACTS = FACTS
 

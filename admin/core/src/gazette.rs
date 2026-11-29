@@ -672,7 +672,16 @@ fn counters_fact(
     for e in evs {
         let p = payload(e);
         for key in [
-            "jumps", "drunk", "spirit", "bagfull", "fish", "hearth", "earned", "spent",
+            "jumps",
+            "drunk",
+            "spirit",
+            "bagfull",
+            "fish",
+            "fishLost",
+            "fishEarly",
+            "hearth",
+            "earned",
+            "spent",
         ] {
             *sums.entry(key).or_default() += num_of(p, key);
         }
@@ -705,6 +714,12 @@ fn counters_fact(
         ),
         ("bagfull", "fois « sacs pleins »", "fois « sacs pleins »"),
         ("fish", "poisson pêché", "poissons pêchés"),
+        ("fishLost", "poisson échappé", "poissons échappés"),
+        (
+            "fishEarly",
+            "coup de ligne ferré dans le vide",
+            "coups de ligne ferrés dans le vide",
+        ),
         (
             "hearth",
             "pierre de foyer utilisée",
@@ -774,8 +789,9 @@ const OTHER: &str = "Divers";
 /// Family of a fact, from the kind of its first source event.
 fn category(kind: &str) -> &'static str {
     match kind {
-        "LEVEL_UP" | "PROFESSION" | "REPUTATION" | "MONEY" | "MOUNT" | "RARE_ITEM"
-        | "HEARTH_BIND" | "COUNTERS" => "Progression",
+        "LEVEL_UP" | "REPUTATION" | "MONEY" | "MOUNT" | "RARE_ITEM" | "HEARTH_BIND"
+        | "COUNTERS" => "Progression",
+        "PROFESSION" | "FISH_CATCH" => "Métiers & pêche",
         "DEATH" | "DEATH_CAUSE" | "NEAR_DEATH" | "RESCUED" => "Morts & frayeurs",
         "BOSS_KILL" | "EXPEDITION" | "MOB_KILL" => "Expéditions & combats",
         "ZONE_FIRST_VISIT" | "QUEST_DONE" => "Exploration & quêtes",
@@ -1123,6 +1139,16 @@ pub fn build_split(ch: &Chronicle, since: f64, until: f64, split: f64) -> Brief 
                     .filter(|x| !x.is_empty())
                     .unwrap_or("un objet rare".into())
             )),
+            "FISH_CATCH" => {
+                let item = Some(s(p, "item"))
+                    .filter(|x| !x.is_empty())
+                    .unwrap_or("un drôle d'objet".into());
+                Some(if num_of(p, "q") <= 0.0 {
+                    format!("{who} remonte {item} au bout de sa ligne de pêche{at} (première fois)")
+                } else {
+                    format!("{who} pêche {item}{at}, une prise peu ordinaire (première fois)")
+                })
+            }
             "GUILD_JOIN" => Some(format!("{who} rejoint la guilde")),
             "DUEL" => {
                 let (winner, loser) = (s(p, "winner"), s(p, "loser"));
@@ -2151,8 +2177,24 @@ mod tests {
             "Alice",
             "COUNTERS",
             1012,
-            json!({"from": 900, "jumps": 412, "drunk": 2, "earned": 123456,
+            json!({"from": 900, "jumps": 412, "drunk": 2, "earned": 123456, "fishLost": 7,
                 "emotes": [{"e": "SLAP", "to": "Bob", "n": 3}, {"e": "KISS", "to": "Alice", "n": 1}]}),
+        ));
+        add(ev(
+            "A:16",
+            "A",
+            "Alice",
+            "FISH_CATCH",
+            1014,
+            json!({"item": "Vieille botte", "id": 6145, "q": 0}),
+        ));
+        add(ev(
+            "A:17",
+            "A",
+            "Alice",
+            "PROFESSION",
+            1015,
+            json!({"skill": "Pêche", "rank": 150}),
         ));
         // the same duel, recorded by both duellists (Carl consents too)
         add(ev(
@@ -2214,9 +2256,17 @@ mod tests {
         );
         let stats = find("petites statistiques").expect("counters");
         assert!(
-            stats.contains("412 sauts, 2 cuites, 12 po 34 pa gagnés"),
+            stats.contains("412 sauts, 2 cuites, 7 poissons échappés, 12 po 34 pa gagnés"),
             "{stats}"
         );
+        let boot = brief
+            .facts
+            .iter()
+            .find(|f| f.text.contains("Vieille botte"))
+            .expect("fishing");
+        assert!(boot.text.contains("au bout de sa ligne"), "{}", boot.text);
+        assert_eq!(boot.cat, "Métiers & pêche");
+        assert!(find("Alice atteint 150 en Pêche").is_some());
         assert!(
             stats.contains("Alice a embrassé Alice") && !stats.contains("Bob"),
             "{stats}"

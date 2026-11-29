@@ -98,6 +98,12 @@ local TYPES = {
         text = function(ev) return "rejoint la guilde " .. tostring(ev.p.guild or "?") end },
     PROFESSION = { cat = "progression", icon = "Interface\\Icons\\Trade_BlackSmithing", importance = 2,
         text = function(ev) return ("atteint %s en %s"):format(tostring(ev.p.rank or "?"), tostring(ev.p.skill or "?")) end },
+    -- Collectors/Crafts.lua: an odd catch, junk (q 0) or better than a fish (q 2+).
+    FISH_CATCH = { cat = "progression", icon = "Interface\\Icons\\Trade_Fishing", importance = 2,
+        text = function(ev)
+            if tonumber(ev.p.q) == 0 then return "repêche " .. tostring(ev.p.item or "un drôle d'objet") end
+            return "pêche " .. tostring(ev.p.item or "une prise rare")
+        end },
     RARE_ITEM = { cat = "progression", icon = "Interface\\Icons\\INV_Misc_Gem_01", importance = 3,
         text = function(ev) return "obtient " .. tostring(ev.p.item or "un objet rare") end },
     ANECDOTE = { cat = "anecdote", icon = "Interface\\Icons\\INV_Scroll_03", importance = 3,

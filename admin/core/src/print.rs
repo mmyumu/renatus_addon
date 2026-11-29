@@ -928,6 +928,12 @@ fn describe(ev: &Value) -> Option<String> {
         }
         "GUILD_JOIN" => format!("rejoint la guilde {}", s(p, "guild")),
         "RARE_ITEM" => format!("obtient {}", str_of(p, "item").unwrap_or("un objet rare")),
+        "PROFESSION" => format!("atteint {} en {}", s(p, "rank"), s(p, "skill")),
+        "FISH_CATCH" if num_of(p, "q") <= 0.0 => format!(
+            "remonte {} au bout de sa ligne",
+            str_of(p, "item").unwrap_or("un drôle d'objet")
+        ),
+        "FISH_CATCH" => format!("pêche {}", str_of(p, "item").unwrap_or("une prise rare")),
         "ANECDOTE" => str_of(p, "title").unwrap_or("anecdote").to_string(),
         "PVP_CLASH" => {
             let enemy = str_of(p, "enemy")

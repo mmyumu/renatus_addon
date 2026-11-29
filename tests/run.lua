@@ -2708,6 +2708,42 @@ test("paliers de metier : tous les 75 points, metiers seulement, une fois chacun
     SKILL_RANK_UP, GetProfessions, GetProfessionInfo = nil, nil, nil
 end)
 
+test("peche : prises insolites (botte, coffre) une fois chacune, poissons echappes et ferrages dans le vide", function()
+    ERR_FISH_ESCAPED, ERR_FISH_NOT_HOOKED = "Votre poisson s'est échappé !", "Aucun poisson n'a mordu."
+    local fishing, slots = true, {}
+    IsFishingLoot = function() return fishing end
+    GetNumLootItems = function() return #slots end
+    GetLootSlotInfo = function(i) local s = slots[i]; return "icon", s.name, 1, nil, s.q end
+    GetLootSlotLink = function(i) return slots[i].link end
+    local ns = boot({ specIndex = 1 })
+    slots = { { name = "Vieille botte", q = 0, link = "|cff9d9d9d|Hitem:6145::::|h[Vieille botte]|h|r" } }
+    Stub.fire("LOOT_OPENED")
+    slots = { { name = "Perche", q = 1, link = "|cffffffff|Hitem:6291::::|h[Perche]|h|r" },
+        { name = "Coffre de pêcheur", q = 2 } } -- plain name on WoW Forever: no link
+    Stub.fire("LOOT_OPENED")
+    slots = { { name = "Vieille botte", q = 0, link = "|cff9d9d9d|Hitem:6145::::|h[Vieille botte]|h|r" } }
+    Stub.fire("LOOT_OPENED")
+    fishing = false
+    slots = { { name = "Dague grise", q = 0, link = "|cff9d9d9d|Hitem:7000::::|h[Dague grise]|h|r" } }
+    Stub.fire("LOOT_OPENED")
+    local c = eventsOf(ns, "FISH_CATCH")
+    table.sort(c, function(a, b) return a.p.q < b.p.q end)
+    eq(#c, 2, "ni poisson ordinaire, ni doublon, ni butin hors peche")
+    eq(c[1].p.item, "Vieille botte"); eq(c[1].p.id, 6145); eq(c[1].p.q, 0)
+    eq(c[2].p.item, "Coffre de pêcheur"); eq(c[2].p.id, nil); eq(c[2].p.q, 2)
+    eq(ns.Types.Describe(c[1], false), "Repêche Vieille botte")
+    -- mishaps, counted in the day's counters
+    Stub.fire("UI_ERROR_MESSAGE", 1, "Votre poisson s'est échappé !")
+    Stub.fire("UI_ERROR_MESSAGE", 1, "Votre poisson s'est échappé !")
+    Stub.fire("UI_ERROR_MESSAGE", 1, "Aucun poisson n'a mordu.")
+    Stub.advance(86400)
+    ns.Counters.Bag()
+    local p = eventsOf(ns, "COUNTERS")[1].p
+    eq(p.fishLost, 2); eq(p.fishEarly, 1)
+    ERR_FISH_ESCAPED, ERR_FISH_NOT_HOOKED, IsFishingLoot, GetNumLootItems = nil, nil, nil, nil
+    GetLootSlotInfo, GetLootSlotLink = nil, nil
+end)
+
 print("Suppression (tombstones)")
 
 local function inDataset(ns, id)

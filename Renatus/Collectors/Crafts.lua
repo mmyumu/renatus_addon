@@ -1,5 +1,7 @@
 -- Collectors/Crafts.lua: professions, primary and secondary (fishing, cooking, first aid).
 --   PROFESSION    a profession reaching a mark (75, 150, 225, 300...): p.skill, p.rank
+--   FISH_CATCH    first time this character fishes up an odd item: junk (grey, an old boot)
+--                 or better than a plain fish (green and up): p.item, p.id, p.q
 -- Source: the game's own messages about this character (CHAT_MSG_SKILL "Your skill in %s has
 -- increased to %d."), matched with the client's strings (any language). Weapon skills and
 -- defense use the same message: only professions count (names from the client's profession
@@ -54,6 +56,45 @@ function Crafts.OnSkill(_, msg)
     return ns.Store.Add("PROFESSION", { skill = skill, rank = rank })
 end
 
+------------------------------------------------------------------------
+-- Fishing: the odd catches (fish escaped or struck too early: Collectors/Counters.lua)
+------------------------------------------------------------------------
+Crafts.FISH_JUNK = 0   -- grey: old boots, rusty cans...
+Crafts.FISH_RARE = 2   -- green and better: chests, rare fish, trinkets
+
+-- Item of a loot slot: id (nil if unknown), name, quality.
+local function lootSlot(slot)
+    local _, name, _, currency, quality = try(GetLootSlotInfo, slot)
+    if currency or type(name) ~= "string" or name == "" then return nil end
+    local link = try(GetLootSlotLink, slot)
+    local id = type(link) == "string" and tonumber(link:match("|Hitem:(%d+)")) or nil
+    if not id and ns.Loot then
+        local q
+        id, q = ns.Loot.ByName(name)
+        quality = quality or q
+    end
+    if not quality and id and C_Item then quality = try(C_Item.GetItemQualityByID, id) end
+    return id, name, tonumber(quality)
+end
+
+function Crafts.OnFishingLoot()
+    if not try(IsFishingLoot) then return nil end
+    local seen = ns.char.fishSeen
+    if type(seen) ~= "table" then seen = {}; ns.char.fishSeen = seen end
+    local last
+    for slot = 1, try(GetNumLootItems) or 0 do
+        local id, name, q = lootSlot(slot)
+        local odd = q and (q <= Crafts.FISH_JUNK or q >= Crafts.FISH_RARE)
+        local key = id or name
+        if odd and key and not seen[key] then
+            seen[key] = true
+            last = ns.Store.Add("FISH_CATCH", { item = name, id = id, q = q }) or last
+        end
+    end
+    return last
+end
+
 function Crafts:OnLogin()
     ns:RegisterGameEvent("CHAT_MSG_SKILL", Crafts.OnSkill)
+    ns:RegisterGameEvent("LOOT_OPENED", Crafts.OnFishingLoot)
 end
