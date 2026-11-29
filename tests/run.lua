@@ -2770,6 +2770,70 @@ test("chef-d'oeuvre : premier objet bleu ou mieux fabrique par ce personnage, ja
     ns.Loot.patterns = nil
 end)
 
+test("commandes : ce que j'ai fabrique, remis a un membre par echange ; enchantement de son objet", function()
+    LOOT_ITEM_CREATED_SELF = "Vous créez : %s."
+    ERR_TRADE_COMPLETE, ERR_TRADE_CANCELLED = "Échange terminé.", "Échange annulé."
+    local mine, theirs, money = {}, {}, 0
+    GetTradePlayerItemInfo = function(i) local it = mine[i]; if it then return it.name, "icon", it.n end end
+    GetTradePlayerItemLink = function(i) local it = mine[i]; return it and it.link end
+    GetTradeTargetItemInfo = function(i) local it = theirs[i]; if it then return it.name, "icon", 1, 2, true, it.enchant end end
+    GetTargetTradeMoney = function() return money end
+    local ns, S = boot({ specIndex = 1, roster = { { name = "Alice", guid = "Player-1-ALI" } },
+        units = { NPC = { name = "Alice", guid = "Player-1-ALI" } } })
+    ns.Loot.patterns = nil
+    local cape = "|cff1eff00|Hitem:4321::::|h[Cape verte]|h|r"
+    Stub.fire("CHAT_MSG_LOOT", "Vous créez : " .. cape .. ".")
+    Stub.fire("CHAT_MSG_LOOT", "Vous créez : [Bandage en lin].") -- plain text: known by its name
+    Stub.advance(2)
+    -- a trade: my cape, a bandage and a bought sword; she pays 1 po 50 pa
+    Stub.fire("TRADE_SHOW")
+    mine = { { name = "Cape verte", n = 1, link = cape }, { name = "Bandage en lin", n = 5 },
+        { name = "Épée achetée", n = 1, link = "|cffffffff|Hitem:25::::|h[Épée achetée]|h|r" } }
+    money = 15000
+    Stub.fire("TRADE_PLAYER_ITEM_CHANGED", 1)
+    Stub.fire("TRADE_ACCEPT_UPDATE", 0, 1)
+    Stub.fire("TRADE_ACCEPT_UPDATE", 1, 1)
+    mine = {} -- the window empties its slots before the end
+    Stub.fire("TRADE_PLAYER_ITEM_CHANGED", 1)
+    Stub.fire("TRADE_CLOSED")
+    Stub.fire("UI_INFO_MESSAGE", 0, "Échange terminé.")
+    local orders = eventsOf(ns, "CRAFT_ORDER")
+    eq(#orders, 1)
+    local p = orders[1].p
+    eq(p.to, "Alice"); eq(#p.items, 2, "l'epee achetee n'est pas une commande")
+    eq(p.items[1].id, 4321); eq(p.items[2].item, "Bandage en lin"); eq(p.items[2].n, 5)
+    eq(p.money, 15000)
+    eq(ns.Types.Describe(orders[1], true),
+        "Testeur remet à Alice, fait de ses mains : Cape verte, Bandage en lin x5 (payé 1 po 50 pa)")
+    -- a cancelled trade, then an enchantment of her bracers, free
+    Stub.fire("TRADE_SHOW")
+    mine, money = { { name = "Cape verte", n = 1, link = cape } }, 0
+    Stub.fire("TRADE_ACCEPT_UPDATE", 1, 0)
+    Stub.fire("TRADE_CLOSED")
+    Stub.fire("UI_ERROR_MESSAGE", 0, "Échange annulé.")
+    Stub.fire("UI_INFO_MESSAGE", 0, "Échange terminé.")
+    Stub.fire("TRADE_SHOW")
+    mine, theirs = {}, { [7] = { name = "Brassards de cuir", enchant = "Endurance +3" } }
+    Stub.fire("TRADE_TARGET_ITEM_CHANGED", 7)
+    Stub.fire("TRADE_ACCEPT_UPDATE", 1, 1)
+    Stub.fire("UI_INFO_MESSAGE", 0, "Échange terminé.")
+    orders = eventsOf(ns, "CRAFT_ORDER")
+    eq(#orders, 2, "un echange annule ne compte pas")
+    local e = orders[1].p.enchant and orders[1] or orders[2]
+    eq(e.p.on, "Brassards de cuir"); eq(e.p.items, nil)
+    eq(ns.Types.Describe(e, false), "Enchante Brassards de cuir pour Alice (Endurance +3)")
+    -- a trade with someone outside the guild: nothing
+    S.units.NPC = { name = "Inconnu", guid = "Player-1-INC" }
+    Stub.fire("TRADE_SHOW")
+    mine, theirs = { { name = "Cape verte", n = 1, link = cape } }, {}
+    Stub.fire("TRADE_ACCEPT_UPDATE", 1, 1)
+    Stub.fire("UI_INFO_MESSAGE", 0, "Échange terminé.")
+    eq(#eventsOf(ns, "CRAFT_ORDER"), 2, "hors guilde : rien")
+    LOOT_ITEM_CREATED_SELF, ERR_TRADE_COMPLETE, ERR_TRADE_CANCELLED = nil, nil, nil
+    GetTradePlayerItemInfo, GetTradePlayerItemLink, GetTradeTargetItemInfo, GetTargetTradeMoney = nil, nil, nil, nil
+    ns.Loot.patterns = nil
+end)
+
 print("Suppression (tombstones)")
 
 local function inDataset(ns, id)

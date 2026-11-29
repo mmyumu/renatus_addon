@@ -146,6 +146,7 @@ pub fn kind_label(kind: &str) -> &str {
         "RARE_ITEM" => "Objet rare",
         "FISH_CATCH" => "Prise de pêche",
         "CRAFT" => "Chef-d'œuvre",
+        "CRAFT_ORDER" => "Commande remise",
         "ANECDOTE" => "Anecdote",
         "ENEMY_SEEN" => "Ennemi aperçu",
         "PVP_CLASH" => "Combat JcJ",
@@ -199,6 +200,7 @@ fn detail(e: &Value) -> String {
             Some(s).filter(|s| !s.is_empty())
         }
         "RARE_ITEM" | "FISH_CATCH" | "CRAFT" => text(p, "item"),
+        "CRAFT_ORDER" => text(p, "to").map(|to| format!("pour {to}")),
         "MOB_KILL" => text(p, "name"),
         "BOOSTER_OPEN" => p
             .get("cards")

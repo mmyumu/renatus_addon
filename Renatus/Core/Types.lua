@@ -107,6 +107,30 @@ local TYPES = {
     -- Collectors/Crafts.lua: a masterpiece, the first rare item of its kind this character makes.
     CRAFT = { cat = "progression", icon = "Interface\\Icons\\Trade_BlackSmithing", importance = 3,
         text = function(ev) return "fabrique de ses mains " .. tostring(ev.p.item or "un chef-d'œuvre") end },
+    -- Collectors/Crafts.lua: what this character made, handed over to a guild member
+    -- (p.items), or their item enchanted (p.enchant, p.on); p.money paid in the trade.
+    CRAFT_ORDER = { cat = "social", icon = "Interface\\Icons\\INV_Misc_Bag_10", importance = 2,
+        text = function(ev)
+            local p, to = ev.p, tostring(ev.p.to or "?")
+            local s
+            if type(p.items) == "table" and #p.items > 0 then
+                local names = {}
+                for _, it in ipairs(p.items) do
+                    local n = tonumber(it.n) or 1
+                    names[#names + 1] = tostring(it.item) .. (n > 1 and (" x" .. n) or "")
+                end
+                s = ("remet à %s, fait de ses mains : %s"):format(to, table.concat(names, ", "))
+                if p.enchant then s = s .. ", et lui enchante " .. tostring(p.on or "un objet") .. " (" .. tostring(p.enchant) .. ")" end
+            else
+                s = ("enchante %s pour %s (%s)"):format(tostring(p.on or "un objet"), to, tostring(p.enchant))
+            end
+            local c = tonumber(p.money)
+            if c and c > 0 then
+                local g, sv = math.floor(c / 10000), math.floor(c / 100) % 100
+                s = s .. " (payé " .. (g > 0 and (g .. " po " .. sv .. " pa") or (sv .. " pa")) .. ")"
+            end
+            return s
+        end },
     RARE_ITEM = { cat = "progression", icon = "Interface\\Icons\\INV_Misc_Gem_01", importance = 3,
         text = function(ev) return "obtient " .. tostring(ev.p.item or "un objet rare") end },
     ANECDOTE = { cat = "anecdote", icon = "Interface\\Icons\\INV_Scroll_03", importance = 3,

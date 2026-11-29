@@ -659,6 +659,45 @@ fn gold(copper: f64) -> String {
     }
 }
 
+/// What a member made and handed over to another one, or enchanted for them (CRAFT_ORDER),
+/// without the subject: "remet à Bob, fait de ses mains : Cape verte, Bandage x5 (payé 1 po 50 pa)".
+pub fn order_text(p: &Value) -> String {
+    let to = str_of(p, "to").unwrap_or("un membre de la guilde");
+    let on = str_of(p, "on").unwrap_or("un objet");
+    let items: Vec<String> = p
+        .get("items")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|it| {
+            let name = str_of(it, "item")?;
+            let n = num_of(it, "n");
+            Some(if n > 1.0 {
+                format!("{name} x{n}")
+            } else {
+                name.to_string()
+            })
+        })
+        .collect();
+    let enchant = str_of(p, "enchant");
+    let mut text = if items.is_empty() {
+        format!("enchante {on} pour {to} ({})", enchant.unwrap_or("?"))
+    } else {
+        let mut t = format!("remet à {to}, fait de ses mains : {}", items.join(", "));
+        if let Some(e) = enchant {
+            t += &format!(", et lui enchante {on} ({e})");
+        }
+        t
+    };
+    let money = num_of(p, "money");
+    text += &if money > 0.0 {
+        format!(" (payé {})", gold(money))
+    } else {
+        " (gratuitement)".to_string()
+    };
+    text
+}
+
 /// A member's daily trivia (COUNTERS), summed: one fact. Emotes aimed at a member without
 /// consent are left out (their count is returned).
 fn counters_fact(
@@ -791,7 +830,7 @@ fn category(kind: &str) -> &'static str {
     match kind {
         "LEVEL_UP" | "REPUTATION" | "MONEY" | "MOUNT" | "RARE_ITEM" | "HEARTH_BIND"
         | "COUNTERS" => "Progression",
-        "PROFESSION" | "FISH_CATCH" | "CRAFT" => "Métiers & pêche",
+        "PROFESSION" | "FISH_CATCH" | "CRAFT" | "CRAFT_ORDER" => "Métiers & pêche",
         "DEATH" | "DEATH_CAUSE" | "NEAR_DEATH" | "RESCUED" => "Morts & frayeurs",
         "BOSS_KILL" | "EXPEDITION" | "MOB_KILL" => "Expéditions & combats",
         "ZONE_FIRST_VISIT" | "QUEST_DONE" => "Exploration & quêtes",
@@ -1160,6 +1199,7 @@ pub fn build_split(ch: &Chronicle, since: f64, until: f64, split: f64) -> Brief 
                     _ => "rare",
                 }
             )),
+            "CRAFT_ORDER" => Some(format!("{who} {}{at}", order_text(p))),
             "GUILD_JOIN" => Some(format!("{who} rejoint la guilde")),
             "DUEL" => {
                 let (winner, loser) = (s(p, "winner"), s(p, "loser"));
@@ -2215,6 +2255,23 @@ mod tests {
             1015,
             json!({"skill": "Pêche", "rank": 150}),
         ));
+        add(ev(
+            "A:19",
+            "A",
+            "Alice",
+            "CRAFT_ORDER",
+            1017,
+            json!({"to": "Carl", "items": [{"item": "Cape verte", "id": 4321, "n": 1},
+                {"item": "Bandage en lin", "n": 5}], "money": 15000}),
+        ));
+        add(ev(
+            "A:20",
+            "A",
+            "Alice",
+            "CRAFT_ORDER",
+            1018,
+            json!({"to": "Bob", "enchant": "Endurance +3", "on": "Brassards"}),
+        ));
         // the same duel, recorded by both duellists (Carl consents too)
         add(ev(
             "C:1",
@@ -2286,6 +2343,15 @@ mod tests {
         assert!(boot.text.contains("au bout de sa ligne"), "{}", boot.text);
         assert_eq!(boot.cat, "Métiers & pêche");
         assert!(find("Alice atteint 150 en Pêche").is_some());
+        assert!(
+            find("Alice remet à Carl, fait de ses mains : Cape verte, Bandage en lin x5 (payé 1 po 50 pa)")
+                .is_some(),
+            "{texts:?}"
+        );
+        assert!(
+            find("enchante Brassards").is_none(),
+            "Bob did not consent: fact dropped"
+        );
         assert!(find(
             "Alice fabrique de ses mains Faucheuse d'arcanite, un objet de qualité épique"
         )

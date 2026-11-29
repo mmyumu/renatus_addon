@@ -934,6 +934,7 @@ fn describe(ev: &Value) -> Option<String> {
             str_of(p, "item").unwrap_or("un drôle d'objet")
         ),
         "FISH_CATCH" => format!("pêche {}", str_of(p, "item").unwrap_or("une prise rare")),
+        "CRAFT_ORDER" => crate::gazette::order_text(p),
         "CRAFT" => format!(
             "fabrique de ses mains {}",
             str_of(p, "item").unwrap_or("un chef-d'œuvre")

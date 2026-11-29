@@ -83,7 +83,7 @@ function Counters.OnSystem(_, msg)
 end
 
 local lastFull = -math.huge
--- Fishing mishaps (string names differ between clients).
+-- Is msg one of these client strings? (string names differ between clients)
 local function isMsg(msg, ...)
     for i = 1, select("#", ...) do
         local s = _G[select(i, ...)]
@@ -91,6 +91,7 @@ local function isMsg(msg, ...)
     end
     return false
 end
+Counters.IsMsg = isMsg
 
 function Counters.OnError(_, _, msg)
     msg = ns.Safe(msg)

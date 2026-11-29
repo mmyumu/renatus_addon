@@ -40,7 +40,7 @@ local FACTS = {
     EXPEDITION = true, RARE_ITEM = true, LEVEL_UP = true, PROFESSION = true, REPUTATION = true,
     MONEY = true, MOUNT = true, HEARTH_BIND = true, NEAR_DEATH = true, RESCUED = true,
     ROLL_EXTREME = true, DUEL = true, COUNTERS = true, VOTE = true, FISH_CATCH = true,
-    CRAFT = true,
+    CRAFT = true, CRAFT_ORDER = true,
 }
 Compact.FACTS = FACTS
 
