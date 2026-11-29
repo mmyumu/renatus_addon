@@ -31,6 +31,7 @@ Collectors\Loot.lua
 Collectors\Kills.lua
 Collectors\Feats.lua
 Collectors\Counters.lua
+Collectors\Crafts.lua
 Collectors\Expedition.lua
 Collectors\Profile.lua
 Voice\Voice.lua

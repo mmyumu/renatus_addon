@@ -2683,6 +2683,31 @@ test("compteurs du jour : un seul evenement au changement de jour, emotes visant
     JumpOrAscendStart, DoEmote, DRUNK_MESSAGE_SELF1, DRUNK_MESSAGE_SELF3, GetMoney = nil, nil, nil, nil, nil
 end)
 
+print("Métiers")
+
+test("paliers de metier : tous les 75 points, metiers seulement, une fois chacun", function()
+    SKILL_RANK_UP = "Votre compétence en %s passe à %d."
+    local ns = boot({ specIndex = 1 })
+    Stub.fire("CHAT_MSG_SKILL", "Votre compétence en Pêche passe à 74.")
+    Stub.fire("CHAT_MSG_SKILL", "Votre compétence en Pêche passe à 75.")
+    Stub.fire("CHAT_MSG_SKILL", "Votre compétence en Pêche passe à 75.")
+    Stub.fire("CHAT_MSG_SKILL", "Votre compétence en Épées passe à 150.")
+    Stub.fire("CHAT_MSG_SKILL", "Votre compétence en Défense passe à 300.")
+    Stub.fire("CHAT_MSG_SKILL", "Votre compétence en Travail du cuir passe à 300.")
+    -- a profession only the client knows (its own profession API)
+    GetProfessions = function() return 1, nil, 3 end
+    GetProfessionInfo = function(i) return i == 3 and "Tannerie" or "Autre" end
+    Stub.fire("CHAT_MSG_SKILL", "Votre compétence en Tannerie passe à 225.")
+    local marks = eventsOf(ns, "PROFESSION")
+    table.sort(marks, function(a, b) return a.p.rank < b.p.rank end)
+    eq(#marks, 3, "ni arme, ni defense, ni doublon, ni rang intermediaire")
+    eq(marks[1].p.skill, "Pêche"); eq(marks[1].p.rank, 75)
+    eq(marks[2].p.skill, "Tannerie"); eq(marks[2].p.rank, 225)
+    eq(marks[3].p.skill, "Travail du cuir"); eq(marks[3].p.rank, 300)
+    eq(ns.Types.Describe(marks[1], false), "Atteint 75 en Pêche")
+    SKILL_RANK_UP, GetProfessions, GetProfessionInfo = nil, nil, nil
+end)
+
 print("Suppression (tombstones)")
 
 local function inDataset(ns, id)
