@@ -1110,6 +1110,8 @@ local function build(c)
         local ds = ns.Store.Dataset()
         count = math.min(count, ds.boosters or 0)
         if count <= 0 then return end
+        -- opened from another member's collection: back to mine, where the cards land
+        if c.viewing then c.viewing = nil; c.offset = 0 end
         UI.cardProfiles = ds.profiles or {}
         local cards = Album.Catalogue(ds)
         local rule = Album.Rule(ds.isDemo and Album.DEFAULT_RULE or ns.GuildConfig.Boosters())
@@ -1413,10 +1415,11 @@ local function build(c)
         self.catalogue, self.all, self.collection = cards, all, collection
         local nb = ds.boosters or 0
         self.booster:SetLabel("Ouvrir un booster (" .. nb .. ")")
-        self.booster:SetDisabled(nb <= 0 or self.viewing ~= nil)
+        -- still enabled on another member's collection: opening goes back to mine
+        self.booster:SetDisabled(nb <= 0)
         -- "Tout ouvrir" sits between the trades and the booster button, the header
         -- controls shift left and the counts line gives it room
-        local all = nb >= 2 and self.viewing == nil
+        local all = nb >= 2
         self.openAll:SetShown(all)
         self.trades:ClearAllPoints()
         self.trades:SetPoint("RIGHT", all and self.openAll or self.booster, "LEFT", -6, 0)
