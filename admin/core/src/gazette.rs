@@ -249,7 +249,14 @@ pub fn consent(ch: &Chronicle) -> BTreeMap<String, bool> {
             continue;
         }
         let Some(a) = str_of(e, "a") else { continue };
-        let s = num_of(e, "s") as i64;
+        // pending in game (not numbered yet): after every numbered one
+        let s = match e.get("s").and_then(Value::as_i64) {
+            Some(s) => s,
+            None if e.get("pend").and_then(Value::as_bool) == Some(true) => {
+                (1 << 40) + num_of(e, "t") as i64
+            }
+            None => 0,
+        };
         let ok = payload(e)
             .get("ok")
             .and_then(Value::as_bool)

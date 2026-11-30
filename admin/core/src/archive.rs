@@ -48,6 +48,13 @@ fn is_deleted(e: &Value) -> bool {
         .is_some_and(|d| !d.is_null() && d != &Value::Bool(false))
 }
 
+/// Pending in game (`pend`): not numbered yet, it gets another id once a member has
+/// answered (Store.Confirm). Never archived, or it would stay twice.
+fn is_pending(e: &Value) -> bool {
+    e.get("pend")
+        .is_some_and(|d| !d.is_null() && d != &Value::Bool(false))
+}
+
 fn strip(e: &Value) -> Value {
     let mut out = Map::new();
     for k in KEPT_WHEN_DELETED {
@@ -103,7 +110,7 @@ pub fn merge(path: &Path, events: &mut Map<String, Value>) -> Result<Merge, Stri
     }
     let mut appended: Vec<Value> = Vec::new();
     for (id, e) in events.iter() {
-        if !e.is_object() {
+        if !e.is_object() || is_pending(e) {
             continue;
         }
         match index.get(id) {
@@ -218,6 +225,23 @@ mod tests {
         let m = merge(&path, &mut third).unwrap();
         assert_eq!((m.total, m.added), (3, 0));
         assert_eq!(fs::read_to_string(&path).unwrap().lines().count(), 3);
+    }
+
+    #[test]
+    fn pending_events_are_not_archived() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let pending = json!({"id": "P-1:q1", "a": "P-1", "k": "BOOSTER_OPEN", "t": 10, "vis": "G", "pend": true, "p": {}});
+        let m = merge(&path, &mut events(&[pending.clone()])).unwrap();
+        assert_eq!((m.total, m.added), (0, 0));
+        // numbered later under its real id: archived once
+        let mut numbered = pending.clone();
+        numbered["id"] = json!("P-1:7");
+        numbered["s"] = json!(7);
+        numbered.as_object_mut().unwrap().remove("pend");
+        let m = merge(&path, &mut events(&[numbered])).unwrap();
+        assert_eq!((m.total, m.added), (1, 1));
+        assert!(!fs::read_to_string(&path).unwrap().contains("P-1:q1"));
     }
 
     #[test]
