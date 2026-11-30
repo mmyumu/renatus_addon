@@ -2,7 +2,7 @@
 local ADDON, ns = ...
 
 ns.name = ADDON
-ns.version = "1.0.26"
+ns.version = "1.0.27"
 ns.modules = {}
 ns.moduleOrder = {}
 

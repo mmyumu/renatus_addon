@@ -128,12 +128,43 @@ end
 local cache -- sorted list (most recent first), invalidated on every insert
 local demoSeq = 0 -- ids of events added in demo mode (never saved)
 
-local function nextSeq(guid, public)
+local function seqOf(guid)
     local seq = ns.db.seq[guid] or { public = 0, private = 0 }
     ns.db.seq[guid] = seq
-    if public then seq.public = seq.public + 1; return seq.public end
-    seq.private = seq.private + 1
-    return seq.private
+    return seq
+end
+
+-- One's own public numbers may already be taken: the same character played on another
+-- computer (or after its SavedVariables were lost) numbers its events from its own
+-- counter, and the sync brings them here. A number already held made Store.Insert
+-- refuse the new event as a duplicate: nothing recorded, and a booster opened that way
+-- was never used up (infinite boosters, seen on 30/11/2026: counter at 139, own events
+-- up to 599). So the counter never stays below a number known to be taken: the highest
+-- held or summed up by a BILAN (checked once per session), every own event received
+-- (Store.Insert), and what the other members say they hold (Store.SeenOwn, sync vector).
+local ownChecked = {}
+
+function Store.SeenOwn(guid, s)
+    if type(guid) ~= "string" or type(s) ~= "number" or s ~= math.floor(s) then return end
+    local seq = seqOf(guid)
+    if s > seq.public then seq.public = s end
+end
+
+local function nextSeq(guid, public)
+    local seq = seqOf(guid)
+    if not public then
+        repeat seq.private = seq.private + 1 until not ns.db.events[guid .. ":p" .. seq.private]
+        return seq.private
+    end
+    if not ownChecked[guid] then
+        ownChecked[guid] = true
+        for _, ev in pairs(ns.db.events) do
+            if ev.a == guid and ev.s then Store.SeenOwn(guid, ev.s) end
+        end
+        Store.SeenOwn(guid, ns.Compact and ns.Compact.Floors()[guid])
+    end
+    repeat seq.public = seq.public + 1 until not ns.db.events[guid .. ":" .. seq.public]
+    return seq.public
 end
 
 -- Builds an event (without storing it). opts: prov, miss, refs, occ, x, pt, loc, t, vis, ded
@@ -208,6 +239,7 @@ function Store.Insert(ev)
     if not ev or not ev.id or ns.db.events[ev.id] then return false end
     if ev.k == "TOMBSTONE" then applyTombstone(ev)
     elseif ns.db.tombstones[ev.id] == ev.a then strip(ev); ns.db.tombstones[ev.id] = nil end
+    if ev.s and ev.a == Context.Me() then Store.SeenOwn(ev.a, ev.s) end
     ns.db.events[ev.id] = ev
     cache = nil
     ns.EventBus.Publish("CHRONICLE_EVENT", ev)

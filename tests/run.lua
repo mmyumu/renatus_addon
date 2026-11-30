@@ -1186,6 +1186,34 @@ test("echo de nos propres messages sous notre nom complet (Forever) : ignore", f
     eq(ns.Sync.Status().received, before)
 end)
 
+test("meme personnage sur un autre ordinateur : jamais un numero deja pris (boosters infinis)", function()
+    local ns = boot({ specIndex = 1, me = ALICE })
+    local me = ALICE.guid
+    -- this computer's counter is behind: the other one numbered up to 40 (41..44 not here yet)
+    ns.db.seq[me] = { public = 3, private = 0 }
+    for s = 4, 40 do
+        if s < 20 or s > 30 then
+            ns.db.events[me .. ":" .. s] = { v = 1, id = me .. ":" .. s, a = me, n = "Alice", s = s, t = 1795000000,
+                k = "QUEST_DONE", g = ns.Context.GuildKey(), vis = "G", p = {}, rx = { by = "x" } }
+        end
+    end
+    ns.Store.Forget()
+    local before = ns.Store.Dataset().boostersOpened
+    local ev = ns.Store.Add("BOOSTER_OPEN", { n = 1, cards = {} }, { keep = true, noExp = true, loc = {} })
+    assert(ev, "ouverture refusee comme doublon")
+    eq(ev.s, 41, "au-dessus du plus haut numero tenu, trou compris")
+    eq(ns.Store.Dataset().boostersOpened, before + 1, "le booster est consomme")
+    -- an own event received from the other computer pushes the counter
+    local far = { v = 1, id = me .. ":60", a = me, n = "Alice", s = 60, t = 1795000000, k = "QUEST_DONE",
+        g = ns.Context.GuildKey(), vis = "G", p = {}, rx = { by = "x" } }
+    assert(ns.Store.Insert(far))
+    eq(ns.Store.Add("QUEST_DONE", {}, { vis = "G" }).s, 61)
+    -- so does what another member holds of mine
+    local text = ns.Serialize.Encode({ o = "V", g = ns.Context.GuildKey(), pr = 1, v = { [me] = 90 } })
+    Stub.deliver({ { prefix = "Renatus", channel = "GUILD", msg = "S" .. text } }, "Bob-Forever")
+    eq(ns.Store.Add("QUEST_DONE", {}, { vis = "G" }).s, 91)
+end)
+
 test("trace de synchro : bornee en nombre d'entrees", function()
     local ns = boot({ specIndex = 1, me = BOB })
     ns.db.monitor.trace.on = true

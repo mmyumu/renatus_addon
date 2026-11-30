@@ -415,6 +415,9 @@ function handlers.V(sender, msg)
     if type(msg.v) ~= "table" then return end
     local mine = computeVector()
     local peerBehind, behind = false, 0
+    -- what they hold of mine: numbers already taken (Store.SeenOwn)
+    local me = ns.Context.Me()
+    if isInt(msg.v[me]) then ns.Store.SeenOwn(me, msg.v[me]) end
     for author, max in pairs(msg.v) do
         if type(author) == "string" and isInt(max) then
             local have = mine[author] and mine[author].max or 0
