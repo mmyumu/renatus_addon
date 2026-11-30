@@ -84,6 +84,10 @@ local function syncCommand(args)
         ns.Print("envoi %s%s | file %d | reçus %d | rejetés %d | trace %s (%d)",
             onOff(st.canSend), st.reason and (" (" .. st.reason .. ")") or "", st.queue,
             st.received, st.rejected, onOff(tr.on), #tr.entries)
+        if not st.confirmed or st.pending > 0 then
+            ns.Print("%d événement(s) en attente : partagés dès qu'un membre de la guilde aura dit ce qu'il a de toi",
+                st.pending)
+        end
         local CLASS_LABEL = { essential = "réglages et catalogue", gazette = "gazette et guilde rivale",
             ledger = "boosters et échanges", recent = "derniers jours" }
         if st.catchup then

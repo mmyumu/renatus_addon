@@ -260,6 +260,9 @@ local function buildDiag(f, page)
             table.insert(lines, ("Événements partagés connus : %d (%d auteurs)"):format(st.shared, st.authors))
             local last = st.stats.lastReceived and UI.Ago(st.stats.lastReceived) or "jamais"
             table.insert(lines, ("Reçus : %d  ·  dernier message : %s"):format(st.received, last))
+            if not st.confirmed or st.pending > 0 then
+                table.insert(lines, ("|cffcc9933%d événement(s) en attente|r : partagés dès qu'un membre aura dit ce qu'il a de toi"):format(st.pending))
+            end
             if st.rejected > 0 then table.insert(lines, ("|cffcc6633%d événement(s) rejeté(s) (invalides)|r"):format(st.rejected)) end
             self.syncInfo:SetText(table.concat(lines, "\n"))
         end

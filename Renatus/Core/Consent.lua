@@ -7,13 +7,13 @@ ns.Consent = Consent
 -- The choice is published in the shared journal (AI_CONSENT event, always "G") so that
 -- the editor's companion knows it: without explicit consent, this character's events
 -- are never sent to the AI and their name is removed from other people's facts.
--- The latest choice (highest sequence) wins. Consent is on by default: a character who
+-- The latest choice (highest sequence, pending ones last: Store.Rank) wins. Consent is on by default: a character who
 -- never chose (no AI_CONSENT event, box never touched) is switched on and announced;
 -- an explicit "no" is always kept.
 local function lastConsent()
     local me, best = ns.Context.Me(), nil
     for _, ev in pairs(ns.db.events) do
-        if ev.k == "AI_CONSENT" and ev.a == me and ev.vis == "G" and (not best or (ev.s or 0) > (best.s or 0)) then
+        if ev.k == "AI_CONSENT" and ev.a == me and ev.vis == "G" and (not best or ns.Store.Rank(ev) > ns.Store.Rank(best)) then
             best = ev
         end
     end

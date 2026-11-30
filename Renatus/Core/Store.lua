@@ -150,12 +150,9 @@ function Store.SeenOwn(guid, s)
     if s > seq.public then seq.public = s end
 end
 
-local function nextSeq(guid, public)
+-- Highest public number of `guid` known here (0: none).
+function Store.OwnTop(guid)
     local seq = seqOf(guid)
-    if not public then
-        repeat seq.private = seq.private + 1 until not ns.db.events[guid .. ":p" .. seq.private]
-        return seq.private
-    end
     if not ownChecked[guid] then
         ownChecked[guid] = true
         for _, ev in pairs(ns.db.events) do
@@ -163,8 +160,114 @@ local function nextSeq(guid, public)
         end
         Store.SeenOwn(guid, ns.Compact and ns.Compact.Floors()[guid])
     end
+    return seq.public
+end
+
+local function nextSeq(guid, public)
+    local seq = seqOf(guid)
+    if not public then
+        repeat seq.private = seq.private + 1 until not ns.db.events[guid .. ":p" .. seq.private]
+        return seq.private
+    end
+    Store.OwnTop(guid)
     repeat seq.public = seq.public + 1 until not ns.db.events[guid .. ":" .. seq.public]
     return seq.public
+end
+
+------------------------------------------------------------------------
+-- Pending events: shared, but not numbered yet.
+--
+-- A computer cannot know which numbers its character already used elsewhere until a
+-- member tells it what they hold of that character. Numbering before that (the
+-- character played alone on another computer, then here with nobody online) took
+-- numbers the other computer had used: the guild kept one version, this computer the
+-- other, and the two never merged (a booster opened on each side lost for good).
+-- So, each session, the shared events created before a member answered (sync vector,
+-- Sync.lua) are pending: id guid:q<n>, no number, pend = true. They count here at once
+-- (journal, boosters, collection) and never leave this computer. Once a member has
+-- answered, Store.Confirm numbers them after every number known to be taken, in the
+-- order they were made, and the sync sends them: the facts of both computers end up
+-- everywhere. Nobody online: nobody to send them to anyway; they wait for the next
+-- session, in the SavedVariables.
+------------------------------------------------------------------------
+local confirmed = {} -- [guid] = true: numbers known this session
+
+function Store.Confirmed(guid)
+    return confirmed[guid or Context.Me()] == true
+end
+
+local function queueNumber(id) return tonumber(type(id) == "string" and id:match(":q(%d+)$") or nil) end
+
+-- Order of one's own shared events: numbered ones by number, pending ones after them.
+function Store.Rank(ev)
+    if ev.s then return ev.s end
+    return 2 ^ 40 + (queueNumber(ev.id) or 0)
+end
+
+-- Next shared id of `guid`: numbered once confirmed, pending before.
+local function newPublic(guid)
+    if confirmed[guid] then
+        local s = nextSeq(guid, true)
+        return guid .. ":" .. s, s, nil
+    end
+    local seq = seqOf(guid)
+    local q = seq.queued or 0
+    repeat q = q + 1 until not ns.db.events[guid .. ":q" .. q]
+    seq.queued = q
+    return guid .. ":q" .. q, nil, true
+end
+
+-- Local references (refs) to old ids follow the new ones (`map` = { [old] = new }).
+local function remapAll(map)
+    for _, e in pairs(ns.db.events) do
+        for i, r in ipairs(type(e.refs) == "table" and e.refs or {}) do
+            if map[r] then e.refs[i] = map[r] end
+        end
+    end
+end
+
+-- Pending events of `guid`, in the order they were made.
+function Store.Pending(guid)
+    guid = guid or Context.Me()
+    local list = {}
+    for _, ev in pairs(ns.db.events) do
+        if ev.pend and ev.a == guid then list[#list + 1] = ev end
+    end
+    table.sort(list, function(a, b)
+        local qa, qb = queueNumber(a.id) or 0, queueNumber(b.id) or 0
+        if qa ~= qb then return qa < qb end
+        return a.id < b.id
+    end)
+    return list
+end
+
+-- A member said what they hold of `guid` (the sync raised the counter first, SeenOwn):
+-- numbers the pending events of this guild and returns them, oldest first, for the
+-- sync to send. Those of another guild (left since) stay pending.
+function Store.Confirm(guid)
+    guid = guid or Context.Me()
+    if confirmed[guid] then return {} end
+    confirmed[guid] = true
+    local guildKey = Context.GuildKey()
+    local moved, map = {}, {}
+    for _, ev in ipairs(Store.Pending(guid)) do
+        if guildKey and Context.SameGuild(ev.g, guildKey) then
+            local old = ev.id
+            local s = nextSeq(guid, true)
+            ns.db.events[old] = nil
+            ev.id, ev.s, ev.pend = guid .. ":" .. s, s, nil
+            ns.db.events[ev.id] = ev
+            map[old] = ev.id
+            moved[#moved + 1] = ev
+        end
+    end
+    if #moved > 0 then
+        remapAll(map)
+        cache = nil
+        -- not the events themselves: they are not new (expeditions, notices...)
+        ns.EventBus.Publish("CHRONICLE_EVENT", { k = "RENUMBER" })
+    end
+    return moved
 end
 
 -- Builds an event (without storing it). opts: prov, miss, refs, occ, x, pt, loc, t, vis, ded
@@ -180,21 +283,22 @@ function Store.Build(kind, payload, opts)
     if mode == "OFF" then return nil end
     local guid, name, class = Context.Me()
     local public = (mode == "G")
-    local s, id
+    local s, id, pend
     if opts.demo then
         -- Demo mode: never consume a real sequence number (the sync would see a gap)
         -- nor reuse an id of the demo dataset.
         demoSeq = demoSeq + 1
         id = guid .. ":demo" .. demoSeq
+    elseif public then
+        id, s, pend = newPublic(guid)
     else
-        s = nextSeq(guid, public)
-        id = public and (guid .. ":" .. s) or (guid .. ":p" .. s)
+        id = guid .. ":p" .. nextSeq(guid, false)
     end
     local ev = {
         v = 1,
         id = id,
         a = guid, n = name, c = class,
-        s = public and s or nil,
+        s = s, pend = pend,
         t = opts.t or (GetServerTime and GetServerTime()) or time(),
         k = kind,
         g = Context.GuildKey(),
@@ -342,10 +446,11 @@ function Store.CanDelete(ev)
     return ev.a == Store.Dataset().me
 end
 
--- Removes one of our own events: dropped if private, a TOMBSTONE tells the others if shared.
+-- Removes one of our own events: dropped if private or pending, a TOMBSTONE tells the
+-- others if shared.
 local function retract(ev)
-    if ev.vis ~= "G" then
-        -- Private: never left this client, simply removed.
+    if ev.vis ~= "G" or ev.pend then
+        -- Private or pending: never left this client, simply removed.
         ns.db.events[ev.id] = nil
         cache = nil
         ns.EventBus.Publish("CHRONICLE_EVENT", ev)
@@ -409,7 +514,7 @@ function Store.RetractOwn(kinds)
     table.sort(ids)
     for _, id in ipairs(ids) do
         local ev = ns.db.events[id]
-        if ev.vis ~= "G" then
+        if ev.vis ~= "G" or ev.pend then
             ns.db.events[id] = nil
         else
             Store.Insert(Store.Build("TOMBSTONE", {}, { vis = "G", prov = "MAN", refs = { id }, noExp = true, loc = {} }))
@@ -439,21 +544,18 @@ function Store.CanMakePrivate(ev) return ownVisible(ev) and ev.vis == "G" end
 
 local function copyAs(ev, public)
     local guid = Context.Me()
-    local s = nextSeq(guid, public)
-    local copy = { v = 1, a = ev.a, n = ev.n, c = ev.c, vis = public and "G" or "P", s = public and s or nil,
-        id = public and (guid .. ":" .. s) or (guid .. ":p" .. s) }
+    local copy = { v = 1, a = ev.a, n = ev.n, c = ev.c, vis = public and "G" or "P" }
+    if public then
+        copy.id, copy.s, copy.pend = newPublic(guid)
+    else
+        copy.id = guid .. ":p" .. nextSeq(guid, false)
+    end
     for _, f in ipairs(COPIED) do copy[f] = ev[f] end
     return copy
 end
 
 -- Local references (refs) to the old id follow the copy.
-local function remap(old, new)
-    for _, e in pairs(ns.db.events) do
-        for i, r in ipairs(type(e.refs) == "table" and e.refs or {}) do
-            if r == old then e.refs[i] = new end
-        end
-    end
-end
+local function remap(old, new) remapAll({ [old] = new }) end
 
 -- Returns the new event, or nil.
 function Store.Share(id)
@@ -473,6 +575,12 @@ function Store.MakePrivate(id)
     if not Store.CanMakePrivate(ev) then return nil end
     local copy = copyAs(ev, false)
     remap(id, copy.id)
+    if ev.pend then
+        -- never left this client: nobody to tell
+        ns.db.events[id] = nil
+        Store.Insert(copy)
+        return copy
+    end
     Store.Insert(copy)
     Store.Insert(Store.Build("TOMBSTONE", {}, { vis = "G", prov = "MAN", refs = { id }, noExp = true, loc = {} }))
     return copy

@@ -42,9 +42,16 @@ local function withConsent(opts)
     return opts
 end
 
+-- A member already said what they hold of this character (Store.Confirm), unless
+-- opts.alone: its shared events are numbered and sent at once, as before pending events.
+local function confirmed(ns, opts)
+    if not (opts and opts.alone) then ns.Sync.Confirm() end
+    return ns
+end
+
 local function boot(opts)
     local S = Stub.reset(withConsent(opts))
-    local ns = Stub.loadAddon(ROOT, NAME)
+    local ns = confirmed(Stub.loadAddon(ROOT, NAME), opts)
     for _, line in ipairs(S.printed) do
         if line:find("erreur") then error("erreur au chargement : " .. line, 2) end
     end
@@ -55,6 +62,7 @@ end
 local function bootAdmin(opts)
     local S = Stub.reset(withConsent(opts))
     local ns, A = Stub.loadAddon(ROOT, NAME, { { "Renatus_Admin", "Renatus_Admin" } })
+    confirmed(ns, opts)
     for _, line in ipairs(S.printed) do
         if line:find("erreur") then error("erreur au chargement : " .. line, 2) end
     end
@@ -1212,6 +1220,199 @@ test("meme personnage sur un autre ordinateur : jamais un numero deja pris (boos
     local text = ns.Serialize.Encode({ o = "V", g = ns.Context.GuildKey(), pr = 1, v = { [me] = 90 } })
     Stub.deliver({ { prefix = "Renatus", channel = "GUILD", msg = "S" .. text } }, "Bob-Forever")
     eq(ns.Store.Add("QUEST_DONE", {}, { vis = "G" }).s, 91)
+end)
+
+-- Pending events (Store.Confirm): a character alone on a computer, then a member online.
+local function ownOf(ns, guid, kind)
+    local out = {}
+    for _, ev in pairs(ns.db.events) do
+        if ev.a == guid and (not kind or ev.k == kind) and not ev.del then out[#out + 1] = ev end
+    end
+    table.sort(out, function(a, b) return ns.Store.Rank(a) < ns.Store.Rank(b) end)
+    return out
+end
+
+local function openBooster(ns, card)
+    return ns.Store.Add("BOOSTER_OPEN", { n = 0, cards = { card } }, { keep = true, noExp = true, loc = {} })
+end
+
+-- A vector as another member sends it.
+local function vectorMsg(ns, v, extra)
+    local msg = { o = "V", g = ns.Context.GuildKey(), pr = 1, v = v }
+    for k, x in pairs(extra or {}) do msg[k] = x end
+    return { { prefix = "Renatus", channel = "GUILD", msg = "S" .. ns.Serialize.Encode(msg) } }
+end
+
+test("seul sur un ordinateur : partages en attente, comptes ici, jamais envoyes, gardes d'une session a l'autre", function()
+    local ns, S = boot({ specIndex = 1, me = ALICE, alone = true })
+    eq(ns.Store.Confirmed(), false)
+    local ev = openBooster(ns, "c1")
+    eq(ev.id, ALICE.guid .. ":q1"); eq(ev.s, nil); eq(ev.pend, true); eq(ev.vis, "G")
+    local ds = ns.Store.Dataset()
+    eq(ds.boostersOpened, 1, "le booster est consomme tout de suite")
+    eq(ds.collection.c1, 1, "la carte est dans l'album")
+    Stub.advance(60)
+    eq(#ops(ns, S.sent, "E"), 0, "rien n'est envoye")
+    local vs = ops(ns, S.sent, "V")
+    assert(#vs >= 1, "vecteur annonce")
+    eq(vs[#vs].h, 1, "le vecteur demande une reponse")
+    eq(#ns.Compact.Run(), 0, "pas de bilan sans numeros surs")
+    local ns2 = boot({ specIndex = 1, me = ALICE, alone = true, savedAccount = RenatusDB, savedChar = RenatusCharDB })
+    assert(ns2.db.events[ALICE.guid .. ":q1"], "toujours la a la session suivante")
+    local again = openBooster(ns2, "c2")
+    assert(again.pend and again.id:match(":q%d+$") and again.id ~= ev.id, again.id)
+    eq(ns2.Store.Dataset().boostersOpened, 2)
+end)
+
+test("deux ordinateurs, seul sur le second : tout se rejoint des qu'un membre se connecte", function()
+    -- computer A, Bob online: two boosters, shared at once
+    local nsA, SA = boot({ specIndex = 1, me = ALICE })
+    openBooster(nsA, "a1"); openBooster(nsA, "a2")
+    Stub.advance(5)
+    local fromA = SA.sent
+    local nsBob = boot({ specIndex = 1, me = BOB })
+    Stub.deliver(fromA, "Alice-Forever")
+    eq(#ownOf(nsBob, ALICE.guid, "BOOSTER_OPEN"), 2)
+    local held = nsBob.Sync.Vector()[ALICE.guid].max
+    local bobDB, bobChar = RenatusDB, RenatusCharDB
+    -- computer B, nobody online: three boosters, pending
+    local nsB = boot({ specIndex = 1, me = ALICE, alone = true })
+    openBooster(nsB, "b1"); openBooster(nsB, "b2"); openBooster(nsB, "b3")
+    local pcB, pcBChar = RenatusDB, RenatusCharDB
+    -- Bob logs in: his vector reaches computer B
+    local nsBob2, SBob = boot({ specIndex = 1, me = BOB, savedAccount = bobDB, savedChar = bobChar })
+    nsBob2.Sync.SendVector(true)
+    Stub.advance(1)
+    local nsB2, SB = boot({ specIndex = 1, me = ALICE, alone = true, savedAccount = pcB, savedChar = pcBChar })
+    Stub.deliver(SBob.sent, "Bob-Forever")
+    eq(nsB2.Store.Confirmed(), false, "quelques secondes pour les autres reponses")
+    Stub.advance(nsB2.Sync.CONFIRM_WAIT + 1)
+    eq(nsB2.Store.Confirmed(), true)
+    local nums = {}
+    for _, ev in ipairs(ownOf(nsB2, ALICE.guid, "BOOSTER_OPEN")) do
+        eq(ev.pend, nil); nums[#nums + 1] = ev.s
+    end
+    eq(table.concat(nums, ","), ("%d,%d,%d"):format(held + 1, held + 2, held + 3), "apres ceux de l'ordinateur A")
+    Stub.advance(10)
+    local sentB = SB.sent
+    local pcB2, pcB2Char = RenatusDB, RenatusCharDB
+    -- Bob gets computer B's boosters: both sides, five boosters, five cards
+    local nsBob3, SBob3 = boot({ specIndex = 1, me = BOB, savedAccount = bobDB, savedChar = bobChar })
+    Stub.deliver(sentB, "Alice-Forever")
+    eq(#ownOf(nsBob3, ALICE.guid, "BOOSTER_OPEN"), 5, "les deux ordinateurs chez Bob")
+    local coll = nsBob3.Trade.CollectionOf(nsBob3.Store.Dataset(), ALICE.guid)
+    for _, c in ipairs({ "a1", "a2", "b1", "b2", "b3" }) do eq(coll[c], 1, c) end
+    -- computer B asked for computer A's boosters (gap): Bob answers
+    Stub.advance(10)
+    local answer = SBob3.sent
+    local nsB3 = boot({ specIndex = 1, me = ALICE, savedAccount = pcB2, savedChar = pcB2Char })
+    Stub.deliver(answer, "Bob-Forever")
+    eq(#ownOf(nsB3, ALICE.guid, "BOOSTER_OPEN"), 5, "les deux ordinateurs sur le second")
+    eq(nsB3.Store.Dataset().boostersOpened, 5)
+    for _, c in ipairs({ "a1", "a2", "b1", "b2", "b3" }) do eq(nsB3.Store.Dataset().collection[c], 1, c) end
+end)
+
+test("en attente : seul un membre qui tient de nos numeros les confirme ; trous annonces evites", function()
+    local ns = boot({ specIndex = 1, me = ALICE, alone = true })
+    -- Alice numbered 1..4 before (another session)
+    for s = 1, 4 do
+        ns.db.events[ALICE.guid .. ":" .. s] = { v = 1, id = ALICE.guid .. ":" .. s, a = ALICE.guid, n = "Alice", s = s,
+            t = 1795000000, k = "QUEST_DONE", g = ns.Context.GuildKey(), vis = "G", p = {} }
+    end
+    ns.Store.Forget()
+    local ev = openBooster(ns, "x")
+    -- a newcomer holds nothing of hers: says nothing about her numbers
+    Stub.deliver(vectorMsg(ns, {}), "Carol-Forever")
+    Stub.advance(ns.Sync.CONFIRM_WAIT + 1)
+    eq(ns.Store.Confirmed(), false, "un nouveau venu ne confirme pas")
+    -- Bob holds 1..6 and knows 9 exists (gap): the next ones come after 9
+    Stub.deliver(vectorMsg(ns, { [ALICE.guid] = 6 }, { tp = { [ALICE.guid] = 9 } }), "Bob-Forever")
+    Stub.advance(ns.Sync.CONFIRM_WAIT + 1)
+    eq(ns.Store.Confirmed(), true)
+    eq(ns.db.events[ALICE.guid .. ":10"], ev, "apres le plus haut numero connu")
+    eq(#ns.Store.Pending(), 0, "plus rien en attente")
+    local next = ns.Store.Add("QUEST_DONE", {}, { vis = "G" })
+    assert(next.s and next.s > 10 and not next.pend, "puis numerote directement")
+    -- a character who never numbered anything: anyone's answer will do
+    local ns2 = boot({ specIndex = 1, me = CAROL, alone = true })
+    openBooster(ns2, "y")
+    Stub.deliver(vectorMsg(ns2, {}), "Dave-Forever")
+    Stub.advance(ns2.Sync.CONFIRM_WAIT + 1)
+    eq(ns2.Store.Confirmed(), true)
+    eq(ownOf(ns2, CAROL.guid, "BOOSTER_OPEN")[1].s, 1)
+end)
+
+test("en attente : un membre repond a la demande, un seul", function()
+    local ns, S = boot({ specIndex = 1, me = BOB })
+    Stub.deliver(vectorMsg(ns, {}, { h = 1 }), "Carol-Forever")
+    Stub.advance(6)
+    eq(#ops(ns, S.sent, "V"), 1, "reponse")
+    -- someone else answered first: silent
+    local ns2, S2 = boot({ specIndex = 1, me = BOB })
+    Stub.deliver(vectorMsg(ns2, {}, { h = 1 }), "Carol-Forever")
+    Stub.advance(0.5)
+    Stub.deliver(vectorMsg(ns2, {}), "Dave-Forever")
+    Stub.advance(6)
+    eq(#ops(ns2, S2.sent, "V"), 0, "deja repondu par un autre")
+end)
+
+test("en attente : supprimer, rendre prive, partager, references, autre guilde, consentement", function()
+    local ns, S = boot({ specIndex = 1, me = ALICE, alone = true })
+    local note = ns.Store.AddManual("ANECDOTE", { title = "Seul au monde" })
+    eq(note.pend, true)
+    assert(ns.Store.Delete(note.id), "supprimee")
+    eq(ns.db.events[note.id], nil)
+    eq(#ownOf(ns, ALICE.guid, "TOMBSTONE"), 0, "personne a prevenir")
+    local other = ns.Store.AddManual("ANECDOTE", { title = "Secret" })
+    local priv = ns.Store.MakePrivate(other.id)
+    eq(priv.vis, "P"); eq(ns.db.events[other.id], nil)
+    eq(#ownOf(ns, ALICE.guid, "TOMBSTONE"), 0, "rendue privee sans pierre tombale")
+    local shared = ns.Store.Share(priv.id)
+    eq(shared.pend, true, "partagee : en attente aussi")
+    local a = ns.Store.Add("QUEST_DONE", {}, { vis = "G" })
+    local b = ns.Store.Add("QUEST_DONE", {}, { vis = "G", refs = { a.id } })
+    local gone = ns.Store.Add("QUEST_DONE", {}, { vis = "G" })
+    gone.g = "Ancienne guilde"
+    -- consent: the pending choice is the latest
+    ns.db.events[ALICE.guid .. ":p99"] = nil
+    ns.db.events["old-consent"] = { v = 1, id = "old-consent", a = ALICE.guid, n = "Alice", s = 50, t = 1, k = "AI_CONSENT",
+        g = ns.Context.GuildKey(), vis = "G", p = { ok = true } }
+    local no = ns.Store.Add("AI_CONSENT", { ok = false }, { vis = "G", prov = "MAN" })
+    eq(ns.Consent.LastConsent(), no, "le choix en attente est le dernier")
+    ns.db.events["old-consent"] = nil
+    ns.Sync.Confirm()
+    eq(a.pend, nil); eq(b.refs[1], a.id, "la reference suit le nouveau numero")
+    eq(ns.db.events[a.id], a)
+    eq(shared.s ~= nil, true)
+    eq(gone.pend, true, "autre guilde : reste en attente")
+    assert(shared.s < a.s and a.s < b.s and b.s < no.s, "dans l'ordre ou ils ont ete faits")
+    Stub.advance(5)
+    local sent = {}
+    for _, m in ipairs(ops(ns, S.sent, "E")) do sent[m.e.id] = true end
+    assert(sent[a.id] and sent[b.id] and sent[shared.id] and sent[no.id], "envoyes")
+    assert(not sent[gone.id], "pas celui de l'autre guilde")
+end)
+
+test("album seul : ouverture en attente, mention dans l'album ; deux ordinateurs ne tirent pas les memes cartes", function()
+    local ns = boot({ specIndex = 1, me = ALICE, alone = true })
+    ns.UI.Open("album")
+    local c = RenatusMainFrame.containers.album
+    assert(c.progress:GetText():find("en attente de la guilde"), c.progress:GetText())
+    c.booster:Click()
+    local first = eventsOf(ns, "BOOSTER_OPEN")[1]
+    eq(first.pend, true)
+    eq(ns.Store.Dataset().boosters, 0, "consomme")
+    -- the same first booster, opened later on another computer
+    local ns2 = boot({ specIndex = 1, me = ALICE, alone = true })
+    Stub.advance(100)
+    ns2.UI.Open("album")
+    RenatusMainFrame.containers.album.booster:Click()
+    local second = eventsOf(ns2, "BOOSTER_OPEN")[1]
+    eq(second.p.n, first.p.n, "meme rang")
+    assert(table.concat(second.p.cards, ",") ~= table.concat(first.p.cards, ","), "cartes differentes")
+    ns2.Sync.Confirm()
+    ns2.UI.Refresh()
+    assert(not RenatusMainFrame.containers.album.progress:GetText():find("en attente"), "plus de mention")
 end)
 
 test("trace de synchro : bornee en nombre d'entrees", function()

@@ -45,7 +45,7 @@ local FACTS = {
 Compact.FACTS = FACTS
 
 function Compact.Summable(ev)
-    return type(ev) == "table" and ev.vis == "G" and FACTS[ev.k] == true and ev.prov ~= "MAN"
+    return type(ev) == "table" and ev.vis == "G" and ev.s ~= nil and FACTS[ev.k] == true and ev.prov ~= "MAN"
         and not ns.Sync.IsHuntDeath(ev)
 end
 
@@ -283,6 +283,8 @@ end
 -- for long. Returns the BILANs published.
 function Compact.Run(at)
     if ns.char.ui.demo or not ns.Context.GuildKey() then return {} end
+    -- a BILAN covers numbers: none before this session knows which are taken (Store.Confirm)
+    if not ns.Store.Confirmed() then return {} end
     local t = at or now()
     local cutoff = Compact.Cutoff(t)
     local me = ns.Context.Me()

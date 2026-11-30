@@ -1118,9 +1118,14 @@ local function build(c)
         local before = {}
         for id, nb in pairs(ds.collection or {}) do before[id] = nb end
         local base, packs = ds.boostersOpened or 0, {}
+        -- Draw seed: never twice the same. It used to be the rank (n) alone, so the same
+        -- character drew the same cards for its n-th booster on two computers, and an
+        -- opening refused as a duplicate showed the same cards again and again. The cards
+        -- are stored in the event: nothing has to draw them again.
+        local stamp = (GetServerTime and GetServerTime() or time()) .. ":" .. math.random(1, 2 ^ 30)
         for k = 1, count do
             local n = base + k
-            local got = Album.BoosterContents(cards, ds.me .. ":booster:" .. n, rule.shiny)
+            local got = Album.BoosterContents(cards, ds.me .. ":booster:" .. n .. ":" .. stamp .. ":" .. k, rule.shiny)
             packs[k] = got
             if ds.isDemo then
                 ds.boostersOpened, ds.boosters = n, ds.boosters - 1
@@ -1182,8 +1187,11 @@ local function build(c)
     c.progress:SetWordWrap(false)
     UI.Tooltip(c.who, "Collection", { "Regarde la collection d'un autre membre : clique une de ses cartes pour la lui demander en échange." })
     UI.Tooltip(c.booster, function()
-        return "Booster", { "10 cartes : 7 communes, 2 peu communes et 1 rare au minimum, et chacune peut tomber plus haut (plusieurs rares, une épique, une légendaire…). Le contenu est déterminé par l'identifiant du booster : impossible de relancer le tirage.",
-            Album.DescribeRule(ns.Store.Dataset().isDemo and Album.DEFAULT_RULE or ns.GuildConfig.Boosters()) }
+        return "Booster", { "10 cartes : 7 communes, 2 peu communes et 1 rare au minimum, et chacune peut tomber plus haut (plusieurs rares, une épique, une légendaire…). Les cartes sont tirées à l'ouverture et enregistrées : elles sont à toi pour de bon.",
+            Album.DescribeRule(ns.Store.Dataset().isDemo and Album.DEFAULT_RULE or ns.GuildConfig.Boosters()),
+            (not ns.Store.Dataset().isDemo and not ns.Store.Confirmed())
+                and "En attente de la guilde : tes ouvertures sont gardées ici et partagées dès qu'un membre de la guilde est en ligne. Ce que tu as fait sur un autre ordinateur arrive à ce moment-là."
+                or nil }
     end)
 
     -- Filter bar: series, rarity, possession, sort, name search.
@@ -1372,7 +1380,10 @@ local function build(c)
         local filtered = self.rarity ~= "all" or self.owned ~= "all" or needle ~= ""
         self.progress:SetText(("%d / %d cartes · %d doublons"):format(owned, total, doubles)
             .. (shinies > 0 and (" · %s %d brillante%s"):format(UI.SHINY_MARK, shinies, shinies > 1 and "s" or "") or "")
-            .. (filtered and (" · %d affichées"):format(#visible) or ""))
+            .. (filtered and (" · %d affichées"):format(#visible) or "")
+            -- nobody answered yet this session: what was done on another computer may still
+            -- come, and what is done here waits to be sent (Store.Confirm)
+            .. ((not ns.char.ui.demo and not ns.Store.Confirmed()) and " · en attente de la guilde" or ""))
         local maxOff = maxOffset()
         self.offset = math.max(0, math.min(self.offset, maxOff))
         self.bar:SetMinMaxValues(0, maxOff)

@@ -34,12 +34,15 @@ Sync.RECENT_AGE = 7 * 86400    -- the "last days" catch-up class
 Sync.CATCHUP_MIN = 100         -- events behind from which a full catch-up starts
 Sync.PAGE = 120                -- events per catch-up page
 Sync.CATCHUP_STEPS = { "essential", "gazette", "ledger", "recent" }
+Sync.CONFIRM_WAIT = 20         -- after the first answer, other members may still answer
 
 local vectorCache
 local seenOnWire = {}     -- [id] = time the event went over the wire (sent by us or someone else)
 local requested = {}      -- [author:from] = time of the last request
 local scheduled = {}      -- [id] = time the reply was scheduled
 local lastVectorSent = -math.huge
+local lastVectorSeen = -math.huge -- clock of the last vector received from someone
+local confirming = false          -- Store.Confirm scheduled (Sync.CONFIRM_WAIT)
 Sync.peers = {}           -- [name] = { seen = time, proto = n }
 
 local function now() return (GetServerTime and GetServerTime()) or time() end
@@ -216,11 +219,20 @@ function Sync.WireText(ev)
     return fits(shell), "coquille vide"
 end
 
+-- V: v = { [author] = highest contiguous number held }; tp = { [author] = highest number
+-- known } when it is above (a gap): numbers the author must not use again; h = 1: this
+-- client does not know yet which of its own numbers are taken (pending events,
+-- Store.Confirm) and asks the others to answer with their vector.
 function Sync.SendVector(force)
     if not force and clock() - lastVectorSent < 60 then return false end
     lastVectorSent = clock()
     Transport.Send(function()
-        return encode({ o = "V", pr = Sync.PROTO, ve = ns.version, v = vectorMax() })
+        local tp
+        for author, info in pairs(computeVector()) do
+            if info.top > info.max then tp = tp or {}; tp[author] = info.top end
+        end
+        return encode({ o = "V", pr = Sync.PROTO, ve = ns.version, v = vectorMax(), tp = tp,
+            h = not ns.Store.Confirmed() and 1 or nil })
     end, P.CONTROL)
     return true
 end
@@ -240,7 +252,7 @@ local function sendEvent(id, delay, priority)
             local seen = seenOnWire[id]
             if seen and seen >= at then trace("sendSkip", { id = id, why = "deja diffuse" }); return nil end
             local cur = ns.db.events[id]
-            if not cur or cur.vis ~= "G" then trace("sendSkip", { id = id, why = "absent ou prive" }); return nil end
+            if not cur or cur.vis ~= "G" or cur.pend then trace("sendSkip", { id = id, why = "absent, prive ou en attente" }); return nil end
             local text, how = Sync.WireText(cur)
             if not text then trace("sendSkip", { id = id, k = cur.k, why = "inencodable" }); return nil end
             if how then trace("sendFit", { id = id, k = cur.k, how = how, len = #text }) end
@@ -411,13 +423,42 @@ end
 ------------------------------------------------------------------------
 local handlers = {}
 
+-- Numbers the pending events (Store.Confirm), then sends them.
+local function confirm()
+    confirming = false
+    local moved = ns.Store.Confirm(ns.Context.Me())
+    trace("confirm", { n = #moved })
+    for _, ev in ipairs(moved) do sendEvent(ev.id, 0) end
+    vectorCache = nil
+end
+Sync.Confirm = confirm
+
 function handlers.V(sender, msg)
     if type(msg.v) ~= "table" then return end
     local mine = computeVector()
     local peerBehind, behind = false, 0
     -- what they hold of mine: numbers already taken (Store.SeenOwn)
     local me = ns.Context.Me()
-    if isInt(msg.v[me]) then ns.Store.SeenOwn(me, msg.v[me]) end
+    local held = isInt(msg.v[me]) and msg.v[me] or 0
+    local top = type(msg.tp) == "table" and isInt(msg.tp[me]) and msg.tp[me] or 0
+    ns.Store.SeenOwn(me, math.max(held, top))
+    -- Our numbers are known once a member who holds some of them answered (one who holds
+    -- none, a newcomer, says nothing about them), or anyone if this character never
+    -- numbered anything. A few seconds more for the others' answers, then numbered.
+    if not ns.Store.Confirmed(me) and not confirming
+        and (math.max(held, top) >= 1 or ns.Store.OwnTop(me) == 0) then
+        confirming = true
+        if C_Timer then C_Timer.After(Sync.CONFIRM_WAIT, confirm) else confirm() end
+    end
+    -- Someone who does not know their numbers yet asks for an answer: one member answers
+    -- (the others stay silent if a vector went out in the meantime).
+    if msg.h and C_Timer then
+        local asked = clock()
+        C_Timer.After(1 + math.random() * 4, function()
+            if lastVectorSeen > asked or lastVectorSent >= asked then return end
+            Sync.SendVector(true)
+        end)
+    end
     for author, max in pairs(msg.v) do
         if type(author) == "string" and isInt(max) then
             local have = mine[author] and mine[author].max or 0
@@ -551,6 +592,7 @@ local function onMessage(sender, text)
         return
     end
     if msg.o == "V" then
+        lastVectorSeen = clock()
         -- only the authors we are behind on (the full vector is large)
         local mine, behind = computeVector(), {}
         for author, max in pairs(type(msg.v) == "table" and msg.v or {}) do
@@ -609,5 +651,6 @@ function Sync.Status()
         peers = peers, recentPeers = recent, shared = shared, authors = authors,
         stats = Transport.stats, received = Sync.received or 0, rejected = Sync.rejected or 0,
         catchup = Sync.Catchup(),
+        confirmed = ns.Store.Confirmed(), pending = #ns.Store.Pending(),
     }
 end
