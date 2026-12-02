@@ -232,7 +232,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(FILE_NAME);
         let pending = json!({"id": "P-1:q1", "a": "P-1", "k": "BOOSTER_OPEN", "t": 10, "vis": "G", "pend": true, "p": {}});
-        let m = merge(&path, &mut events(&[pending.clone()])).unwrap();
+        let m = merge(&path, &mut events(std::slice::from_ref(&pending))).unwrap();
         assert_eq!((m.total, m.added), (0, 0));
         // numbered later under its real id: archived once
         let mut numbered = pending.clone();
