@@ -520,6 +520,67 @@ async fn retract_article(app: AppHandle, id: String) -> Result<View, String> {
     .await
 }
 
+/// Members a hand-made card may picture (handmade.rs).
+#[tauri::command]
+async fn card_members(app: AppHandle) -> Result<Vec<renatus_admin_core::handmade::Member>, String> {
+    let cfg = config(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = game_paths(&cfg)?;
+        let (_, ch) = ops::load(&paths)?;
+        Ok::<_, String>(renatus_admin_core::handmade::members(&ch))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Members with the editor's notes, and the notes' chance (1 in N).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MemberNotes {
+    members: Vec<renatus_admin_core::notes::NotedMember>,
+    every: u32,
+}
+
+#[tauri::command]
+async fn member_notes(app: AppHandle) -> Result<MemberNotes, String> {
+    let cfg = config(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = game_paths(&cfg)?;
+        let (_, ch) = ops::load(&paths)?;
+        Ok::<_, String>(MemberNotes {
+            members: renatus_admin_core::notes::members(&ch, &cfg.member_notes),
+            every: cfg.note_every,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Saves the notes (GUID -> note; an empty note is removed) and their chance.
+#[tauri::command]
+fn save_member_notes(
+    app: AppHandle,
+    notes: std::collections::BTreeMap<String, String>,
+    every: u32,
+) -> Result<(), String> {
+    save_config(&app, |c| {
+        c.member_notes = renatus_admin_core::notes::cleaned(notes);
+        c.note_every = every;
+    })
+}
+
+/// Album cards written by hand, proposed in game as their own card set.
+#[tauri::command]
+async fn hand_cards(
+    app: AppHandle,
+    cards: Vec<renatus_admin_core::handmade::HandCard>,
+) -> Result<View, String> {
+    job(app, "Cartes faites main", move |_, paths, ch| {
+        ops::hand_cards(paths, ch, &cards)
+    })
+    .await
+}
+
 #[tauri::command]
 fn discard_gazette(app: AppHandle) -> View {
     app.state::<Shared>().state.lock().unwrap().draft = None;
@@ -584,9 +645,15 @@ async fn preview_gazette(app: AppHandle, keys: Vec<String>) -> Result<Preview, S
     tauri::async_runtime::spawn_blocking(move || {
         let paths = game_paths(&cfg)?;
         let (_, ch) = ops::load(&paths)?;
-        let b = sel.brief_for(&keys);
         let opts = cfg.gazette_options();
+        let (b, drawn) = ops::issue_brief(&ch, &sel, &keys, &opts);
         let mut summary = ops::brief_summary(&b, ch.members().len());
+        for (name, _) in &b.traits {
+            summary.push(format!("Note sur {name} donnée à l'IA pour ce numéro."));
+        }
+        for (name, _) in drawn.cards.values() {
+            summary.push(format!("Note sur {name} donnée avec une de ses cartes."));
+        }
         if opts.prompt != gazette::PROMPT {
             summary.insert(0, "Prompt personnalisé (Réglages).".into());
         }
@@ -1161,6 +1228,10 @@ pub fn run() {
             withdraw_card,
             revise_article,
             retract_article,
+            card_members,
+            member_notes,
+            save_member_notes,
+            hand_cards,
             prepare_gazette,
             prepare_special,
             preview_gazette,

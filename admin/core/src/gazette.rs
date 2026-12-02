@@ -161,6 +161,8 @@ pub struct Brief {
     pub until: f64,
     /// A special issue's theme (special.rs), else None: a regular issue.
     pub special: Option<crate::special::Special>,
+    /// The editor's notes drawn for this issue (notes.rs): (name, note).
+    pub traits: Vec<(String, String)>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1455,6 +1457,7 @@ pub fn build_split(ch: &Chronicle, since: f64, until: f64, split: f64) -> Brief 
         since,
         until,
         special: None,
+        traits: Vec::new(),
     }
 }
 
@@ -1718,7 +1721,10 @@ pub fn prompt_with(
         .replace("{start}", &date(brief.since))
         .replace("{end}", &date(brief.until))
         .replace("{guild_line}", &guild_line)
-        .replace("{sex_line}", &sex_line)
+        .replace(
+            "{sex_line}",
+            &format!("{sex_line}{}", crate::notes::gazette_block(&brief.traits)),
+        )
         .replace("{past}", &past)
         .replace("{facts}", &facts.join("\n"))
 }

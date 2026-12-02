@@ -1119,6 +1119,7 @@ for (const tab of document.querySelectorAll(".tab")) {
     for (const t of document.querySelectorAll(".tab")) t.classList.toggle("active", t === tab);
     for (const p of document.querySelectorAll(".page")) p.hidden = p.id !== `page-${tab.dataset.tab}`;
     if (tab.dataset.tab === "editor") loadPublished();
+    if (tab.dataset.tab === "members") loadNotes();
   });
 }
 
@@ -1130,6 +1131,136 @@ for (const sub of document.querySelectorAll(".subtab")) {
     for (const p of document.querySelectorAll(".subpage")) p.hidden = p.id !== `sub-${sub.dataset.sub}`;
   });
 }
+// Notes on members (Membres tab): notes.rs in the core.
+const CLASS_FR = {
+  WARRIOR: "Guerrier", PALADIN: "Paladin", HUNTER: "Chasseur", ROGUE: "Voleur", PRIEST: "Prêtre", SHAMAN: "Chaman",
+  MAGE: "Mage", WARLOCK: "Démoniste", DRUID: "Druide", DEATHKNIGHT: "Chevalier de la mort", MONK: "Moine",
+  DEMONHUNTER: "Chasseur de démons", EVOKER: "Évocateur",
+};
+
+async function loadNotes() {
+  $("notes-status").textContent = "Lecture du journal…";
+  let data;
+  try {
+    data = await invoke("member_notes");
+  } catch (e) {
+    $("notes-status").textContent = String(e);
+    return;
+  }
+  $("notes-every").value = data.every;
+  const list = $("notes-list");
+  list.textContent = "";
+  for (const m of data.members) {
+    const row = document.createElement("div");
+    row.className = "note-row";
+    const who = document.createElement("div");
+    who.className = "who";
+    const name = document.createElement("strong");
+    name.textContent = m.name;
+    const info = document.createElement("small");
+    info.textContent = [CLASS_FR[m.class] ?? m.class, !m.ai && "refuse l'IA : la note ne servira pas"].filter(Boolean).join(" · ");
+    who.append(name, info);
+    const note = document.createElement("textarea");
+    note.rows = 1;
+    note.placeholder = "Pas de note";
+    note.value = m.note;
+    note.dataset.guid = m.guid;
+    row.append(who, note);
+    list.appendChild(row);
+  }
+  $("notes-status").textContent = `${data.members.filter((m) => m.note).length} note(s).`;
+}
+
+$("notes-reload").addEventListener("click", loadNotes);
+$("notes-save").addEventListener("click", async () => {
+  const notes = {};
+  for (const t of document.querySelectorAll("#notes-list textarea")) notes[t.dataset.guid] = t.value;
+  const every = Math.max(0, Math.floor(Number($("notes-every").value) || 0));
+  try {
+    await invoke("save_member_notes", { notes, every });
+    $("notes-status").textContent = `Enregistré à ${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}.`;
+  } catch (e) {
+    $("notes-status").textContent = String(e);
+  }
+});
+
+// New hand-made card (Éditeur > Nouvelle carte): handmade.rs in the core.
+const HAND_SERIES = ["faits", "legends", "expeditions", "members", "une", "sworn", "butin", "peche", "artisanat",
+  "mobs", "terreurs", "founders"];
+let cardMembers = null;
+for (const k of HAND_SERIES) $("nc-series").add(new Option(SERIES[k], k));
+
+async function loadCardMembers() {
+  try {
+    cardMembers = await invoke("card_members");
+  } catch (e) {
+    cardMembers = [];
+    $("nc-status").textContent = String(e);
+  }
+  const sel = $("nc-member");
+  const keep = sel.value;
+  sel.textContent = "";
+  for (const m of cardMembers) {
+    const o = new Option(m.optOut ? `${m.name} (ne veut pas être dans l'album)` : m.name, m.guid);
+    o.disabled = m.optOut;
+    sel.add(o);
+  }
+  if (keep) sel.value = keep;
+  renderNewCard();
+}
+
+function newCardValues() {
+  const art = $("nc-art").value;
+  const num = (id) => (art === id && $(`nc-${id}`).value ? Number($(`nc-${id}`).value) : null);
+  return {
+    name: $("nc-name").value, text: $("nc-text").value, series: $("nc-series").value, rarity: $("nc-rarity").value,
+    member: art === "member" ? $("nc-member").value || null : null,
+    npc: num("npc"), item: num("item"),
+    icon: art === "icon" ? $("nc-icon").value.trim() || null : null,
+  };
+}
+
+function renderNewCard() {
+  const art = $("nc-art").value;
+  for (const k of ["member", "npc", "item", "icon"]) $(`nc-${k}-box`).hidden = art !== k;
+  $("nc-name-count").textContent = `${[...$("nc-name").value].length}/40`;
+  $("nc-text-count").textContent = `${[...$("nc-text").value].length}/140`;
+  const v = newCardValues();
+  const who = (cardMembers ?? []).find((m) => m.guid === v.member);
+  const div = document.createElement("div");
+  div.className = `album-card ${v.rarity}`;
+  const meta = document.createElement("div");
+  meta.className = "meta";
+  meta.textContent = [RARITY[v.rarity], SERIES[v.series],
+    who && `portrait de ${who.name}`, v.npc && `modèle 3D (créature ${v.npc})`, v.item && `icône de l'objet ${v.item}`,
+    v.icon && `icône ${v.icon}`].filter(Boolean).join(" · ");
+  const name = document.createElement("strong");
+  name.textContent = v.name || "(nom)";
+  const text = document.createElement("div");
+  text.textContent = v.text;
+  div.append(meta, name, text);
+  $("nc-preview").replaceChildren(div);
+}
+
+for (const id of ["nc-name", "nc-text", "nc-icon", "nc-npc", "nc-item"]) $(id).addEventListener("input", renderNewCard);
+for (const id of ["nc-series", "nc-rarity", "nc-art", "nc-member"]) $(id).addEventListener("change", renderNewCard);
+$("nc-submit").addEventListener("click", async () => {
+  const v = newCardValues();
+  $("nc-status").textContent = "";
+  try {
+    render(await invoke("hand_cards", { cards: [v] }));
+    $("nc-status").textContent = `« ${v.name.trim()} » proposée en jeu : /reload, puis Rédaction.`;
+    $("nc-name").value = "";
+    $("nc-text").value = "";
+    renderNewCard();
+  } catch (e) {
+    $("nc-status").textContent = String(e);
+  }
+});
+document.querySelector('.subtab[data-sub="new-card"]').addEventListener("click", () => {
+  if (!cardMembers) loadCardMembers();
+});
+renderNewCard();
 $("catalogue-search").addEventListener("input", () => renderCatalogue());
 $("catalogue-rarity").addEventListener("change", () => renderCatalogue());
 $("catalogue-origin").addEventListener("change", () => renderCatalogue());

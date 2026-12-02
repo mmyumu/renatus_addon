@@ -16,6 +16,7 @@
       <button class="tab" data-tab="rival">Guilde rivale</button>
       <button class="tab" data-tab="gazette">Gazette</button>
       <button class="tab" data-tab="editor">Éditeur</button>
+      <button class="tab" data-tab="members">Membres</button>
       <button class="tab" data-tab="settings">Réglages</button>
     </nav>
     <span id="busy"></span>
@@ -276,6 +277,7 @@
         <nav class="subtabs">
           <button class="subtab active" data-sub="cards">Cartes</button>
           <button class="subtab" data-sub="gazette">Gazette</button>
+          <button class="subtab" data-sub="new-card">Nouvelle carte</button>
         </nav>
       </div>
       <div class="subpage" id="sub-cards">
@@ -303,11 +305,67 @@
           <div id="catalogue" class="catalogue"></div>
         </div>
       </div>
+      <div class="subpage" id="sub-new-card" hidden>
+        <div class="card">
+          <div class="label">Carte faite main</div>
+          <p class="hint">Une carte écrite par toi, sans l'IA. Elle part en jeu comme un lot de cartes à elle seule, avec le prochain numéro libre (<b>/reload</b>, puis <b>Rédaction</b>, <b>Publier</b>).</p>
+          <div class="new-card">
+            <div class="edit-form">
+              <label>Nom <span class="hint" id="nc-name-count"></span><input id="nc-name" type="text" maxlength="40"></label>
+              <label>Texte <span class="hint" id="nc-text-count"></span><textarea id="nc-text" rows="3" maxlength="140"></textarea></label>
+              <div class="inline">
+                <label>Série<select id="nc-series"></select></label>
+                <label>Rareté<select id="nc-rarity">
+                  <option value="common">Commune</option>
+                  <option value="uncommon">Peu commune</option>
+                  <option value="rare">Rare</option>
+                  <option value="epic">Épique</option>
+                  <option value="legendary">Légendaire</option>
+                </select></label>
+              </div>
+              <label>Illustration<select id="nc-art">
+                <option value="">Celle de la série</option>
+                <option value="member">Un membre (portrait 3D dans son équipement)</option>
+                <option value="npc">Une créature (modèle 3D)</option>
+                <option value="item">Un objet (son icône)</option>
+                <option value="icon">Une icône du jeu</option>
+              </select></label>
+              <label id="nc-member-box" hidden>Membre<select id="nc-member"></select></label>
+              <label id="nc-npc-box" hidden>N° de la créature (npc id, celui de Wowhead : /npc=…)<input id="nc-npc" type="number" min="1"></label>
+              <label id="nc-item-box" hidden>N° de l'objet (item id, celui de Wowhead : /item=…)<input id="nc-item" type="number" min="1"></label>
+              <label id="nc-icon-box" hidden>Nom de l'icône (Interface\Icons\…, ex. INV_Drink_05)<input id="nc-icon" type="text"></label>
+              <div class="actions">
+                <button id="nc-submit">Proposer en jeu</button>
+                <span id="nc-status" class="hint"></span>
+              </div>
+            </div>
+            <div id="nc-preview"></div>
+          </div>
+        </div>
+      </div>
       <div class="subpage" id="sub-gazette" hidden>
         <div class="card">
           <div class="label">Numéros publiés</div>
           <p class="hint">Un article corrigé reste à sa place dans son numéro. Un article retiré disparaît du numéro pour toute la guilde ; « Rétablir » le remet.</p>
           <div id="archive"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Membres -->
+    <section class="page" id="page-members" hidden>
+      <div class="card">
+        <div class="label">Notes sur les membres</div>
+        <p class="hint">Un trait de caractère par membre (« boit beaucoup, se perd souvent »). L'IA le reçoit de temps en temps, jamais plus d'une fois par numéro (gazette ou une de ses cartes), avec la consigne de ne s'en servir que si ça colle. Les notes restent sur ce PC : elles ne partent jamais en jeu.</p>
+        <div class="buttons">
+          <label>Donner une note à l'IA 1 fois sur <input id="notes-every" type="number" min="0" step="1" style="width: 5em"></label>
+          <span class="hint">(0 = jamais, 1 = à chaque numéro)</span>
+        </div>
+        <div id="notes-list" class="notes-list"></div>
+        <div class="buttons">
+          <button id="notes-save">Enregistrer</button>
+          <button id="notes-reload" title="Relit le journal du jeu (nouveaux membres).">Relire le jeu</button>
+          <span id="notes-status" class="hint"></span>
         </div>
       </div>
     </section>

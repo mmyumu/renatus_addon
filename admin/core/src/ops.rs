@@ -276,7 +276,7 @@ pub fn gazette(
 ) -> Proposal {
     let (command, timeout, template) = (opts.command, opts.timeout, opts.template);
     let edition = &sel.edition;
-    let b = sel.brief_for(keys);
+    let (b, drawn) = issue_brief(ch, sel, keys, opts);
     let mut out = Proposal {
         items: Vec::new(),
         notes: brief_summary(&b, ch.members().len()),
@@ -353,21 +353,48 @@ pub fn gazette(
         // Album cards go with the regular issues.
         return out;
     }
-    let (card_items, notes) = album_cards(ch, &sel.pending_cards, edition, opts);
+    let (card_items, notes) = album_cards(ch, &sel.pending_cards, edition, opts, &drawn.cards);
     out.notes.extend(notes);
     out.items.extend(card_items);
     out
 }
 
+/// The brief of the facts `keys` of an issue, with the editor's notes drawn for it
+/// (notes.rs: the same draw for the preview and the writing, seeded by the issue).
+pub fn issue_brief(
+    ch: &Chronicle,
+    sel: &issues::Selection,
+    keys: &[String],
+    opts: &GazetteOptions,
+) -> (gazette::Brief, crate::notes::Draw) {
+    let mut b = sel.brief_for(keys);
+    let cards = if sel.special.is_some() || opts.notes.is_empty() {
+        Vec::new() // album cards go with the regular issues
+    } else {
+        cards::candidates(ch, &cards::published(ch, &sel.pending_cards).0)
+    };
+    let drawn = crate::notes::draw(
+        ch,
+        &b,
+        &cards,
+        opts.notes,
+        opts.note_every,
+        crate::notes::seed(&sel.edition),
+    );
+    b.traits = drawn.gazette.clone();
+    (b, drawn)
+}
+
 /// The album cards published with an issue: chosen by rules, written by the AI when the
-/// members involved agreed to it (cards.rs).
+/// members involved agreed to it (cards.rs). `traits`: notes drawn for its cards.
 pub fn album_cards(
     ch: &Chronicle,
     pending: &[Value],
     edition: &str,
     opts: &GazetteOptions,
+    traits: &std::collections::HashMap<String, (String, String)>,
 ) -> (Vec<Value>, Vec<String>) {
-    let (mut items, mut notes) = new_cards(ch, pending, edition, opts);
+    let (mut items, mut notes) = new_cards(ch, pending, edition, opts, traits);
     let rerated = revise::rerate_items(ch, pending, edition);
     let count: usize = rerated
         .iter()
@@ -408,6 +435,7 @@ fn new_cards(
     pending: &[Value],
     edition: &str,
     opts: &GazetteOptions,
+    traits: &std::collections::HashMap<String, (String, String)>,
 ) -> (Vec<Value>, Vec<String>) {
     let (command, timeout) = (opts.command, opts.timeout);
     let (done, last) = cards::published(ch, pending);
@@ -425,7 +453,7 @@ fn new_cards(
     let todo: Vec<cards::Candidate> = list.iter().filter(|c| c.ai).cloned().collect();
     let mut written = std::collections::HashSet::new();
     for batch in todo.chunks(cards::BATCH) {
-        match llm::run(&cards::prompt(batch, &taken), command, timeout) {
+        match llm::run(&cards::prompt(batch, &taken, traits), command, timeout) {
             Ok(answer) => {
                 let (done, problems) = cards::apply(&mut list, &answer, &mut taken);
                 written.extend(done);
@@ -551,6 +579,25 @@ pub fn propose_fix(paths: &WowPaths, ch: &Chronicle, item: Value) -> Result<usiz
     kept.push(item);
     press::write(&file, &kept, now())?;
     Ok(kept.len())
+}
+
+/// Album cards written by hand (handmade.rs), as their own card set: nothing written if one
+/// of them is refused.
+pub fn hand_cards(
+    paths: &WowPaths,
+    ch: &Chronicle,
+    list: &[crate::handmade::HandCard],
+) -> Result<Proposal, String> {
+    let items = crate::handmade::items(ch, &pending(paths, ch), list, now())?;
+    let count: usize = items
+        .iter()
+        .map(|i| i["p"]["cards"].as_array().map_or(0, Vec::len))
+        .sum();
+    Ok(Proposal {
+        items,
+        notes: vec![format!("{count} carte(s) faite(s) main.")],
+        answer: None,
+    })
 }
 
 /// Merges `items` into Press.lua (minus what was already handled); returns the pending count.

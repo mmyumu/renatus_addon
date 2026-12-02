@@ -285,7 +285,7 @@ fn public(ch: &Chronicle) -> Vec<&Value> {
 }
 
 /// Members who asked not to be in the others' album (latest CARD_PROFILE).
-fn opted_out(ch: &Chronicle) -> HashSet<String> {
+pub(crate) fn opted_out(ch: &Chronicle) -> HashSet<String> {
     let mut best: HashMap<String, (f64, bool)> = HashMap::new();
     for e in ch.of_kind("CARD_PROFILE") {
         let Some(a) = str_of(e, "a") else { continue };
@@ -932,7 +932,12 @@ Cartes :
 
 /// The request sent to the AI: only the cards it may write (all of `cards`: the caller
 /// splits them in batches). `taken`: given names terrors already have (taken_names).
-pub fn prompt(cards: &[Candidate], taken: &HashSet<String>) -> String {
+/// `traits`: card id -> (member, note) drawn for this issue (notes.rs).
+pub fn prompt(
+    cards: &[Candidate],
+    taken: &HashSet<String>,
+    traits: &HashMap<String, (String, String)>,
+) -> String {
     let lines: Vec<String> = cards
         .iter()
         .filter(|c| c.ai)
@@ -945,7 +950,11 @@ pub fn prompt(cards: &[Candidate], taken: &HashSet<String>) -> String {
             } else {
                 String::new()
             };
-            format!("- id {} ({}){fighter} : {}", c.id, c.rarity, c.facts)
+            let hint = traits
+                .get(&c.id)
+                .map(|(name, note)| crate::notes::card_hint(name, note))
+                .unwrap_or_default();
+            format!("- id {} ({}){fighter} : {}{hint}", c.id, c.rarity, c.facts)
         })
         .collect();
     let terrors = if cards.iter().any(|c| c.ai && c.series == "terreurs") {
@@ -1457,7 +1466,9 @@ mod tests {
         ];
         // Gaston is already in the album (an earlier issue)
         let mut taken: HashSet<String> = [given_name("Gaston, chasseur du rivage").unwrap()].into();
-        assert!(prompt(&cards, &taken).contains("déjà donnés dans l'album (Gaston)"));
+        assert!(
+            prompt(&cards, &taken, &HashMap::new()).contains("déjà donnés dans l'album (Gaston)")
+        );
         let answer = r#"{"cartes": [
             {"id": "T:1:A", "nom": "Gaston, le garde des Tarides", "texte": "Zélé.", "force": 5, "endurance": 4},
             {"id": "T:2:A", "nom": "Marcel, chasseur Daguéchine", "texte": "Précis.", "force": 5, "endurance": 4},
@@ -1490,7 +1501,7 @@ mod tests {
             .collect();
         let ch = chronicle_with(&bosses);
         let mut cards = candidates(&ch, &HashSet::new());
-        let p = prompt(&cards, &HashSet::new());
+        let p = prompt(&cards, &HashSet::new(), &HashMap::new());
         assert!(p.contains("M:P-A:epic") && !p.contains("M:P-B:common"));
         let answer = r#"Voici : {"cartes": [
             {"id": "M:P-A:epic", "nom": "Dakey, l'ombre du marché", "texte": "Vend tout, même ce qui n'est pas à lui.", "force": 9, "endurance": 5},

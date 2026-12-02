@@ -21,6 +21,10 @@ pub struct GazetteOptions<'a> {
     /// The exact request to send instead of building it from `prompt` (edited by hand
     /// in the window's preview).
     pub request: Option<&'a str>,
+    /// The editor's notes on members (GUID -> note) and their chance, 1 in `note_every`
+    /// (notes.rs).
+    pub notes: &'a std::collections::BTreeMap<String, String>,
+    pub note_every: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +62,11 @@ pub struct Config {
     /// Post by itself to Discord each issue published in game (and update it when an
     /// article is corrected or withdrawn).
     pub discord_auto: bool,
+    /// The editor's notes on members, by GUID (a character trait the AI may use now and
+    /// then: notes.rs). Kept here only, never sent in game.
+    pub member_notes: std::collections::BTreeMap<String, String>,
+    /// Chance that a member's note is given to the AI for an issue: 1 in N (0: never).
+    pub note_every: u32,
 }
 
 impl Default for Config {
@@ -78,6 +87,8 @@ impl Default for Config {
             test_channel: false,
             discord_webhook: String::new(),
             discord_auto: true,
+            member_notes: Default::default(),
+            note_every: 3,
         }
     }
 }
@@ -112,6 +123,8 @@ impl Config {
             max_articles: self.max_articles.clamp(ARTICLES_RANGE.0, ARTICLES_RANGE.1),
             prompt: self.gazette_prompt(),
             request: None,
+            notes: &self.member_notes,
+            note_every: self.note_every,
         }
     }
 

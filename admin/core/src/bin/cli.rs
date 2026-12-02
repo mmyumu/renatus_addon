@@ -26,6 +26,11 @@ Commandes :
                     ses pages dans le même message (--dry-run : affiche le message, n'envoie rien)
   rarete            cartes déjà publiées dont la rareté ne suit plus les règles -> Press.lua
                     (sinon, la correction part avec le prochain numéro)
+  carte <fichier.json>  cartes de l'album faites main -> Press.lua (liste JSON :
+                    name, text, series, rarity, et l'image : member (nom), npc, item ou icon)
+  membres           membres connus, leur note et s'ils acceptent l'IA
+  note <nom> [texte]  note sur un membre, que l'IA reçoit de temps en temps (sans texte :
+                    efface la note) ; fréquence : config noteEvery N (1 fois sur N, 0 = jamais)
   rival [guilde]    guilde rivale depuis l'armurerie (nom ou lien) -> Press.lua
   run               deaths (+ rival une fois par jour, + gazette chaque semaine si autoGazette)
   install-admin     installe ou met à jour l'addon Renatus_Admin depuis GitHub
@@ -130,6 +135,12 @@ fn set_config(cfg: &mut Config, key: &str, value: &str) -> Result<(), String> {
         "wowPath" => cfg.wow_path = opt(value).map(PathBuf::from),
         "account" => cfg.account = opt(value),
         "rival" => cfg.rival = value.trim().to_string(),
+        "noteEvery" => {
+            cfg.note_every = value
+                .trim()
+                .parse()
+                .map_err(|_| "noteEvery : un nombre entier (0 = jamais).".to_string())?
+        }
         "articlesDir" => cfg.articles_dir = opt(value).map(PathBuf::from),
         "llmCommand" => {
             cfg.llm_command = serde_json::from_str(value).map_err(|e| {
@@ -343,6 +354,85 @@ fn run() -> Result<(), String> {
             let only = arg1.map(|f| local_path(f));
             publish(&p, &ch, ops::deaths(&p, &ch, only.as_deref()), args.dry_run)?;
         }
+        "carte" => {
+            let p = paths(&args, &cfg)?;
+            let (_, ch) = ops::load(&p)?;
+            let file =
+                arg1.ok_or("Indique le fichier JSON des cartes (renatus-admin carte <fichier>).")?;
+            let file = local_path(file);
+            let data =
+                std::fs::read_to_string(&file).map_err(|e| format!("{} : {e}", file.display()))?;
+            let list: Vec<renatus_admin_core::handmade::HandCard> =
+                serde_json::from_str(&data).map_err(|e| format!("{} : {e}", file.display()))?;
+            let prop = ops::hand_cards(&p, &ch, &list)?;
+            for c in prop
+                .items
+                .iter()
+                .flat_map(|i| i["p"]["cards"].as_array().cloned().unwrap_or_default())
+            {
+                println!(
+                    "N° {}  {}  [{} / {}]",
+                    c["no"],
+                    c["n"].as_str().unwrap_or(""),
+                    c["s"].as_str().unwrap_or(""),
+                    c["r"].as_str().unwrap_or("")
+                );
+            }
+            publish(&p, &ch, prop, args.dry_run)?;
+        }
+        "membres" => {
+            let p = paths(&args, &cfg)?;
+            let (_, ch) = ops::load(&p)?;
+            let out: std::collections::HashSet<String> = renatus_admin_core::handmade::members(&ch)
+                .into_iter()
+                .filter(|m| m.opt_out)
+                .map(|m| m.guid)
+                .collect();
+            for m in renatus_admin_core::notes::members(&ch, &cfg.member_notes) {
+                let flags = [
+                    (!m.ai).then_some("refuse l'IA"),
+                    out.contains(&m.guid).then_some("hors album"),
+                ];
+                let flags: Vec<&str> = flags.into_iter().flatten().collect();
+                println!(
+                    "{}  {}{}{}",
+                    m.name,
+                    m.class.as_deref().unwrap_or("?"),
+                    if flags.is_empty() {
+                        String::new()
+                    } else {
+                        format!("  ({})", flags.join(", "))
+                    },
+                    if m.note.is_empty() {
+                        String::new()
+                    } else {
+                        format!("\n    note : {}", m.note)
+                    }
+                );
+            }
+            println!(
+                "Une note est donnée à l'IA 1 fois sur {} (noteEvery ; 0 = jamais).",
+                cfg.note_every
+            );
+        }
+        "note" => {
+            let p = paths(&args, &cfg)?;
+            let (_, ch) = ops::load(&p)?;
+            let who = arg1.ok_or("Indique le membre (renatus-admin note <nom> [texte]).")?;
+            let list = renatus_admin_core::handmade::members(&ch);
+            let m = renatus_admin_core::handmade::find_member(&list, who)
+                .ok_or_else(|| format!("Membre inconnu : {who}."))?;
+            let text = args.rest.get(2..).unwrap_or_default().join(" ");
+            let mut notes = cfg.member_notes.clone();
+            notes.insert(m.guid.clone(), text.clone());
+            cfg.member_notes = renatus_admin_core::notes::cleaned(notes);
+            cfg.save(&args.config)?;
+            if text.trim().is_empty() {
+                println!("Note de {} effacée.", m.name);
+            } else {
+                println!("Note de {} : {}", m.name, text.trim());
+            }
+        }
         "rarete" => {
             let p = paths(&args, &cfg)?;
             let (_, ch) = ops::load(&p)?;
@@ -385,12 +475,16 @@ fn run() -> Result<(), String> {
                         .unwrap_or_default();
                     println!("{mark} {}. {}{used}", c.key, c.text);
                 }
-                let b = sel.brief_for(&keys);
+                let opts = cfg.gazette_options();
+                let (b, drawn) = ops::issue_brief(&ch, &sel, &keys, &opts);
                 print_notes(&ops::brief_summary(&b, ch.members().len()));
-                println!("\n----- demande qui serait envoyée à l'IA -----\n{}", {
-                    let opts = cfg.gazette_options();
+                for (id, (name, _)) in &drawn.cards {
+                    println!("Note de {name} : donnée avec la carte {id}.");
+                }
+                println!(
+                    "\n----- demande qui serait envoyée à l'IA -----\n{}",
                     gazette::prompt_in(opts.prompt, &b, opts.max_articles)
-                });
+                );
                 return Ok(());
             }
             println!("Rédaction en cours (une ou deux minutes)…");
