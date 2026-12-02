@@ -341,6 +341,49 @@ local function afterCursor(ev, cur)
     return (ev.t or 0) < cur.t or ((ev.t or 0) == cur.t and ev.id < cur.id)
 end
 
+-- What we hold above our contiguous number, for Q: { [author] = { top, f1, t1, f2, t2... } },
+-- the numbers known up to `top` and, among them, the missing ranges. Without it a page
+-- resent everything above the contiguous number, held or not: on 02/12/2026, after a day
+-- of events relayed out of order, 116 events received out of 121 were duplicates, and the
+-- real gaps waited behind them. At most MAX_HOLES ranges per author: past them, `top` is
+-- the end of the last range listed (what is above is sent again, held or not).
+Sync.MAX_HOLES = 40
+local function holes()
+    local out
+    for author, info in pairs(computeVector()) do
+        if info.top > info.max then
+            local list, n, s, top = { 0 }, 0, info.max + 1, info.top
+            while s <= info.top do
+                if has(author, s) then
+                    s = s + 1
+                else
+                    if n >= Sync.MAX_HOLES then top = s - 1; break end
+                    local t = s
+                    while t < info.top and not has(author, t + 1) do t = t + 1 end
+                    list[#list + 1], list[#list + 2] = s, t
+                    n, s = n + 1, t + 1
+                end
+            end
+            list[1] = top
+            out = out or {}
+            out[author] = list
+        end
+    end
+    return out
+end
+
+-- Does the asker of a Q lack `ev`? (v: contiguous numbers, h: holes(), from the Q)
+local function lacks(ev, v, h)
+    if ev.s <= (isInt(v[ev.a]) and v[ev.a] or 0) then return false end
+    local list = type(h) == "table" and h[ev.a]
+    if type(list) ~= "table" or not isInt(list[1]) or ev.s > list[1] then return true end
+    for i = 2, #list - 1, 2 do
+        local f, t = list[i], list[i + 1]
+        if isInt(f) and isInt(t) and ev.s >= f and ev.s <= t then return true end
+    end
+    return false
+end
+
 local function sendQ()
     local c = catchup
     c.asked, c.expect, c.got = clock(), nil, 0
@@ -348,7 +391,7 @@ local function sendQ()
     local step = c.steps[c.step]
     trace("sendQ", { to = c.peer, c = step })
     Transport.Send(function()
-        return encode({ o = "Q", to = c.peer, c = step, v = vectorMax(), cur = c.cur })
+        return encode({ o = "Q", to = c.peer, c = step, v = vectorMax(), h = holes(), cur = c.cur })
     end, P.CONTROL)
 end
 
@@ -463,7 +506,11 @@ function handlers.V(sender, msg)
         if type(author) == "string" and isInt(max) then
             local have = mine[author] and mine[author].max or 0
             if max > have then
-                behind = behind + (max - have)
+                -- the numbers really missing: those held above a gap do not count
+                for s = have + 1, max do
+                    if behind >= Sync.CATCHUP_MIN then break end
+                    if not has(author, s) then behind = behind + 1 end
+                end
                 requestMissing(author, max)
             end
         end
@@ -504,7 +551,7 @@ function handlers.Q(sender, msg)
     local list = {}
     for _, ev in pairs(ns.db.events) do
         if ev.vis == "G" and ev.s and ns.Context.SameGuild(ev.g, guildKey)
-            and ev.s > (isInt(v[ev.a]) and v[ev.a] or 0) and Sync.ClassOf(ev, t) == msg.c
+            and lacks(ev, v, msg.h) and Sync.ClassOf(ev, t) == msg.c
             and afterCursor(ev, msg.cur) then
             list[#list + 1] = ev
         end

@@ -1638,6 +1638,49 @@ test("rattrapage : un membre a jour ne verifie l'essentiel qu'une fois par sessi
     eq(#ops(ns, S.sent, "Q"), 1)
 end)
 
+test("rattrapage : la page ne renvoie pas ce que le demandeur tient deja au-dessus d'un trou", function()
+    local ns, S = boot({ specIndex = 1, me = BOB })
+    for s = 1, 10 do held(ns, ALICE, s, "QUEST_DONE", 1) end
+    -- Carol holds 1-3, 5, 8-9: missing 4, 6-7 and 10 (above what she knows)
+    Stub.deliver(wire(ns, { o = "Q", to = "Bob", c = "recent", v = { [ALICE.guid] = 3 },
+        h = { [ALICE.guid] = { 9, 4, 4, 6, 7 } } }), "Carol-Forever")
+    Stub.advance(60)
+    local got = {}
+    for _, m in ipairs(aliceEs(ns, S.sent)) do got[#got + 1] = m.e.s end
+    table.sort(got)
+    eq(table.concat(got, ","), "4,6,7,10")
+    eq(ops(ns, S.sent, "A")[1].n, 4)
+    -- an older client (no h): everything above the contiguous number, as before
+    S.sent = {}
+    Stub.deliver(wire(ns, { o = "Q", to = "Bob", c = "recent", v = { [ALICE.guid] = 8 } }), "Carol-Forever")
+    Stub.advance(60)
+    eq(#aliceEs(ns, S.sent), 2)
+end)
+
+test("rattrapage : la demande dit ce qu'on tient au-dessus des trous", function()
+    local ns, S = boot({ specIndex = 1, me = CAROL })
+    for _, s in ipairs({ 1, 2, 3, 5, 8, 9 }) do held(ns, ALICE, s, "QUEST_DONE", 1) end
+    Stub.deliver(wire(ns, { o = "V", pr = 1, v = { [ALICE.guid] = 300 } }), "Bob-Forever")
+    Stub.advance(15)
+    local q = ops(ns, S.sent, "Q")[1]
+    eq(q.v[ALICE.guid], 3)
+    eq(table.concat(q.h[ALICE.guid], ","), "9,4,4,6,7")
+end)
+
+test("rattrapage : des trous isoles ne declenchent pas le rattrapage complet", function()
+    local ns, S = boot({ specIndex = 1, me = CAROL })
+    -- 200 events held, 3 missing near the start: the member is not 100 behind
+    for s = 1, 203 do if s < 5 or s > 7 then held(ns, ALICE, s, "QUEST_DONE", 1) end end
+    Stub.deliver(wire(ns, { o = "V", pr = 1, v = { [ALICE.guid] = 203 } }), "Bob-Forever")
+    Stub.advance(5)
+    Stub.deliver(wire(ns, { o = "A", to = "Carol", c = "essential", n = 0 }), "Bob-Forever")
+    Stub.advance(5)
+    eq(ns.Sync.Catchup(), nil, "essentiel seulement")
+    eq(#ops(ns, S.sent, "Q"), 1)
+    -- only the real gap is asked for (again once the essentials are checked)
+    for _, r in ipairs(ops(ns, S.sent, "R")) do eq(r.f .. "-" .. r.t, "5-7") end
+end)
+
 print("Expeditions")
 
 local ROSTER = { { name = "Bob" }, { name = "Testeur" } }
