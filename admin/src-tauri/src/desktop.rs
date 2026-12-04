@@ -538,6 +538,7 @@ async fn card_members(app: AppHandle) -> Result<Vec<renatus_admin_core::handmade
 #[serde(rename_all = "camelCase")]
 struct MemberNotes {
     members: Vec<renatus_admin_core::notes::NotedMember>,
+    guild: Vec<String>,
     every: u32,
 }
 
@@ -549,6 +550,7 @@ async fn member_notes(app: AppHandle) -> Result<MemberNotes, String> {
         let (_, ch) = ops::load(&paths)?;
         Ok::<_, String>(MemberNotes {
             members: renatus_admin_core::notes::members(&ch, &cfg.member_notes),
+            guild: cfg.guild_notes.clone(),
             every: cfg.note_every,
         })
     })
@@ -556,15 +558,18 @@ async fn member_notes(app: AppHandle) -> Result<MemberNotes, String> {
     .map_err(|e| e.to_string())?
 }
 
-/// Saves the notes (GUID -> note; an empty note is removed) and their chance.
+/// Saves the notes (GUID -> note, and the guild's; an empty note is removed) and their
+/// chance.
 #[tauri::command]
 fn save_member_notes(
     app: AppHandle,
     notes: std::collections::BTreeMap<String, String>,
+    guild: Vec<String>,
     every: u32,
 ) -> Result<(), String> {
     save_config(&app, |c| {
         c.member_notes = renatus_admin_core::notes::cleaned(notes);
+        c.guild_notes = renatus_admin_core::notes::cleaned_guild(guild);
         c.note_every = every;
     })
 }

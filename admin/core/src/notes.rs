@@ -1,10 +1,14 @@
-//! The editor's notes on members (a character trait: "drinks a lot, gets lost"), kept in
-//! the app's settings only, never sent in game. The AI gets a note now and then, not every
-//! time, or the joke wears out: for each issue, each noted member is drawn with a chance of
-//! 1 in `every` (0: never, 1: always); a member drawn gives their note to ONE place of the
-//! issue (the gazette, if the facts kept name them, or one of the cards about them), and
-//! the AI is told to use it only if it fits.
-//! Only members who agreed to the AI gazette: the others are never written by the AI.
+//! The editor's notes: on members (a trait or an anecdote: "drinks a lot, gets lost") and on
+//! the whole guild (an inside joke: "the Depleto gang"), kept in the app's settings only,
+//! never sent in game. They are references for insiders, not text to copy: the AI is told
+//! to allude to them, never to quote them nor tell them as facts.
+//! The AI gets a note now and then, not every time, or the joke wears out: for each issue,
+//! each note is drawn with a chance of 1 in `every` (0: never, 1: always); a note drawn goes
+//! to ONE place of the issue, and the AI is told to use it only if it fits:
+//! - a member's note: the gazette, if the facts kept name them, or one of the cards about
+//!   them. Only members who agreed to the AI gazette: the others are never written by AI.
+//! - a guild note: the gazette (if it has facts) or any card the AI writes.
+//!
 //! The draw is seeded by the issue's key, so the preview and the writing agree.
 
 use std::collections::{BTreeMap, HashMap};
@@ -40,6 +44,18 @@ pub fn members(ch: &Chronicle, notes: &BTreeMap<String, String>) -> Vec<NotedMem
         .collect()
 }
 
+/// Who a guild note is about, as the AI reads it.
+pub const GUILD: &str = "la guilde";
+
+/// The guild notes, trimmed, without the empty ones.
+pub fn cleaned_guild(notes: Vec<String>) -> Vec<String> {
+    notes
+        .into_iter()
+        .map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty())
+        .collect()
+}
+
 /// The notes without the empty ones.
 pub fn cleaned(notes: BTreeMap<String, String>) -> BTreeMap<String, String> {
     notes
@@ -52,9 +68,9 @@ pub fn cleaned(notes: BTreeMap<String, String>) -> BTreeMap<String, String> {
 /// Where the notes drawn for an issue go.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Draw {
-    /// (member's name, note) given with the gazette's facts.
+    /// (member's name or GUILD, note) given with the gazette's facts.
     pub gazette: Vec<(String, String)>,
-    /// Card id -> (member's name, note) given with that card.
+    /// Card id -> (member's name or GUILD, note) given with that card.
     pub cards: HashMap<String, (String, String)>,
 }
 
@@ -78,13 +94,14 @@ pub fn seed(key: &str) -> u64 {
     })
 }
 
-/// The notes of `notes` (GUID -> note) drawn for an issue whose gazette is `brief` and
-/// whose new cards are `cards`.
+/// The notes of `notes` (GUID -> note) and `guild` drawn for an issue whose gazette is
+/// `brief` and whose new cards are `cards`.
 pub fn draw(
     ch: &Chronicle,
     brief: &Brief,
     cards: &[Candidate],
     notes: &BTreeMap<String, String>,
+    guild: &[String],
     every: u32,
     seed: u64,
 ) -> Draw {
@@ -127,6 +144,32 @@ pub fn draw(
             }
         }
     }
+    // After the members: adding a guild note does not change their draw.
+    for note in guild {
+        let note = note.trim();
+        if note.is_empty() || rng.below(every as u64) != 0 {
+            continue;
+        }
+        let mut places: Vec<Option<&str>> = Vec::new();
+        if !brief.facts.is_empty() {
+            places.push(None);
+        }
+        for c in cards {
+            if c.ai && !out.cards.contains_key(&c.id) {
+                places.push(Some(&c.id));
+            }
+        }
+        if places.is_empty() {
+            continue;
+        }
+        let pair = (GUILD.to_string(), note.to_string());
+        match places[rng.below(places.len() as u64) as usize] {
+            None => out.gazette.push(pair),
+            Some(id) => {
+                out.cards.insert(id.to_string(), pair);
+            }
+        }
+    }
     out
 }
 
@@ -136,7 +179,7 @@ pub fn gazette_block(traits: &[(String, String)]) -> String {
         return String::new();
     }
     let mut text = String::from(
-        "Petits secrets de la rédaction : des traits de caractère de personnages présents dans les faits. Ce ne sont PAS des faits : ne les raconte jamais comme des événements, ne les cite pas dans « refs ». Sers-t'en au plus une fois dans tout le numéro, en clin d'œil, et seulement si ça colle naturellement à un article ; sinon ignore-les.\n",
+        "Petits secrets de la rédaction : des notes sur des personnages présents dans les faits, ou sur toute la guilde (traits de caractère, anecdotes, private jokes, références que seuls les membres comprennent). Ce ne sont PAS des faits : ne les raconte jamais comme des événements, ne les cite pas dans « refs ». Ne les recopie pas telles quelles et ne les explique pas : fais-y allusion, comme un clin d'œil aux initiés. Sers-t'en au plus une fois chacune dans tout le numéro, et seulement si ça colle naturellement à un article ; sinon ignore-les.\n",
     );
     for (name, note) in traits {
         text += &format!("- {name} : {note}\n");
@@ -147,7 +190,7 @@ pub fn gazette_block(traits: &[(String, String)]) -> String {
 /// Said with a card that carries a note.
 pub fn card_hint(name: &str, note: &str) -> String {
     format!(
-        " (trait de caractère de {name}, pas un fait : « {note} » ; à glisser seulement si ça colle, sinon ignore-le)"
+        " (note de la rédaction sur {name}, référence pour initiés et pas un fait : « {note} » ; ne la recopie pas, glisses-y une allusion seulement si ça colle, sinon ignore-la)"
     )
 }
 
@@ -194,12 +237,12 @@ mod tests {
         .collect();
         let b = brief(&ch, "Bis atteint le niveau 56.");
         assert_eq!(
-            draw(&ch, &b, &[], &notes, 0, 1),
+            draw(&ch, &b, &[], &notes, &[], 0, 1),
             Draw::default(),
             "0 = never"
         );
         for s in 0..20 {
-            let d = draw(&ch, &b, &[], &notes, 1, s);
+            let d = draw(&ch, &b, &[], &notes, &[], 1, s);
             assert_eq!(
                 d.gazette,
                 vec![("Bis".to_string(), "boit beaucoup".to_string())]
@@ -208,12 +251,12 @@ mod tests {
         }
         // Not named in the facts, no card: nowhere to go.
         assert_eq!(
-            draw(&ch, &brief(&ch, "Carol pêche."), &[], &notes, 1, 1),
+            draw(&ch, &brief(&ch, "Carol pêche."), &[], &notes, &[], 1, 1),
             Draw::default()
         );
         // 1 in 3: sometimes, not always.
         let hits = (0..300)
-            .filter(|s| !draw(&ch, &b, &[], &notes, 3, *s).gazette.is_empty())
+            .filter(|s| !draw(&ch, &b, &[], &notes, &[], 3, *s).gazette.is_empty())
             .count();
         assert!((50..150).contains(&hits), "{hits}");
     }
@@ -231,11 +274,49 @@ mod tests {
         let b = brief(&ch, "Bis atteint le niveau 56.");
         let (mut in_gazette, mut on_card) = (0, 0);
         for s in 0..100 {
-            let d = draw(&ch, &b, &cards, &notes, 1, s);
+            let d = draw(&ch, &b, &cards, &notes, &[], 1, s);
             assert_eq!(d.gazette.len() + d.cards.len(), 1, "one place per issue");
             in_gazette += d.gazette.len();
             on_card += d.cards.len();
         }
         assert!(in_gazette > 0 && on_card > 0);
+    }
+
+    #[test]
+    fn a_guild_note_goes_to_the_gazette_or_any_card_and_leaves_members_alone() {
+        let ch = chronicle();
+        let notes: BTreeMap<String, String> = [("P-A".to_string(), "boit beaucoup".to_string())]
+            .into_iter()
+            .collect();
+        let guild = vec!["le Depleto gang".to_string(), " ".to_string()];
+        let cards = crate::cards::candidates(&ch, &Default::default());
+        // About no one: the facts need not name anybody.
+        let b = brief(&ch, "Carol pêche.");
+        let (mut in_gazette, mut on_card) = (0, 0);
+        for s in 0..100 {
+            let d = draw(&ch, &b, &cards, &BTreeMap::new(), &guild, 1, s);
+            assert_eq!(d.gazette.len() + d.cards.len(), 1, "one place per note");
+            let (who, note) = d.gazette.first().or(d.cards.values().next()).unwrap();
+            assert_eq!((who.as_str(), note.as_str()), (GUILD, "le Depleto gang"));
+            in_gazette += d.gazette.len();
+            on_card += d.cards.len();
+        }
+        assert!(in_gazette > 0 && on_card > 0);
+        // No facts, no card: nowhere to go.
+        let mut empty = brief(&ch, "");
+        empty.facts.clear();
+        assert_eq!(
+            draw(&ch, &empty, &[], &BTreeMap::new(), &guild, 1, 1),
+            Draw::default()
+        );
+        assert_eq!(draw(&ch, &b, &cards, &notes, &guild, 0, 1), Draw::default());
+        // The members' draw does not move when guild notes are added.
+        let b = brief(&ch, "Bis atteint le niveau 56.");
+        for s in 0..50 {
+            let alone = draw(&ch, &b, &[], &notes, &[], 3, s);
+            let with = draw(&ch, &b, &[], &notes, &guild, 3, s);
+            assert!(alone.gazette.iter().all(|t| with.gazette.contains(t)));
+        }
+        assert_eq!(cleaned_guild(guild), vec!["le Depleto gang".to_string()]);
     }
 }

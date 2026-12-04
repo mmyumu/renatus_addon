@@ -368,7 +368,7 @@ pub fn issue_brief(
     opts: &GazetteOptions,
 ) -> (gazette::Brief, crate::notes::Draw) {
     let mut b = sel.brief_for(keys);
-    let cards = if sel.special.is_some() || opts.notes.is_empty() {
+    let cards = if sel.special.is_some() || (opts.notes.is_empty() && opts.guild_notes.is_empty()) {
         Vec::new() // album cards go with the regular issues
     } else {
         cards::candidates(ch, &cards::published(ch, &sel.pending_cards).0)
@@ -378,6 +378,7 @@ pub fn issue_brief(
         &b,
         &cards,
         opts.notes,
+        opts.guild_notes,
         opts.note_every,
         crate::notes::seed(&sel.edition),
     );

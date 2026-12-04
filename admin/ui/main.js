@@ -1168,16 +1168,32 @@ async function loadNotes() {
     row.append(who, note);
     list.appendChild(row);
   }
-  $("notes-status").textContent = `${data.members.filter((m) => m.note).length} note(s).`;
+  const guild = $("guild-notes");
+  guild.textContent = "";
+  for (const n of data.guild) addGuildNote(n);
+  if (!data.guild.length) addGuildNote("");
+  $("notes-status").textContent = `${data.members.filter((m) => m.note).length} note(s) sur les membres, ${data.guild.length} sur la guilde.`;
 }
+
+function addGuildNote(text) {
+  const note = document.createElement("textarea");
+  note.rows = 2;
+  note.placeholder = "Une anecdote, un private joke de la guilde…";
+  note.value = text;
+  $("guild-notes").appendChild(note);
+  return note;
+}
+
+$("guild-note-add").addEventListener("click", () => addGuildNote("").focus());
 
 $("notes-reload").addEventListener("click", loadNotes);
 $("notes-save").addEventListener("click", async () => {
   const notes = {};
   for (const t of document.querySelectorAll("#notes-list textarea")) notes[t.dataset.guid] = t.value;
+  const guild = [...document.querySelectorAll("#guild-notes textarea")].map((t) => t.value);
   const every = Math.max(0, Math.floor(Number($("notes-every").value) || 0));
   try {
-    await invoke("save_member_notes", { notes, every });
+    await invoke("save_member_notes", { notes, guild, every });
     $("notes-status").textContent = `Enregistré à ${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}.`;
   } catch (e) {
     $("notes-status").textContent = String(e);

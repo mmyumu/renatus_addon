@@ -31,6 +31,8 @@ Commandes :
   membres           membres connus, leur note et s'ils acceptent l'IA
   note <nom> [texte]  note sur un membre, que l'IA reçoit de temps en temps (sans texte :
                     efface la note) ; fréquence : config noteEvery N (1 fois sur N, 0 = jamais)
+  guilde [texte]    notes sur la guilde (private jokes, anecdotes), données à l'IA comme celles
+                    des membres ; avec un texte : en ajoute une ; guilde suppr <n°> : en efface une
   rival [guilde]    guilde rivale depuis l'armurerie (nom ou lien) -> Press.lua
   run               deaths (+ rival une fois par jour, + gazette chaque semaine si autoGazette)
   install-admin     installe ou met à jour l'addon Renatus_Admin depuis GitHub
@@ -432,6 +434,43 @@ fn run() -> Result<(), String> {
             } else {
                 println!("Note de {} : {}", m.name, text.trim());
             }
+        }
+        "guilde" => {
+            let words = args.rest.get(1..).unwrap_or_default();
+            let mut notes = cfg.guild_notes.clone();
+            match words {
+                [] => {}
+                [cmd, n] if cmd == "suppr" => {
+                    let i = n
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|i| (1..=notes.len()).contains(i))
+                        .ok_or_else(|| {
+                            format!("Pas de note n° {n} (voir renatus-admin guilde).")
+                        })?;
+                    let gone = notes.remove(i - 1);
+                    println!("Note effacée : {gone}");
+                }
+                _ => {
+                    let text = words.join(" ");
+                    println!("Note ajoutée : {}", text.trim());
+                    notes.push(text);
+                }
+            }
+            if !words.is_empty() {
+                cfg.guild_notes = renatus_admin_core::notes::cleaned_guild(notes);
+                cfg.save(&args.config)?;
+            }
+            for (i, n) in cfg.guild_notes.iter().enumerate() {
+                println!("{}. {n}", i + 1);
+            }
+            if cfg.guild_notes.is_empty() {
+                println!("Aucune note sur la guilde.");
+            }
+            println!(
+                "Une note est donnée à l'IA 1 fois sur {} (noteEvery ; 0 = jamais).",
+                cfg.note_every
+            );
         }
         "rarete" => {
             let p = paths(&args, &cfg)?;

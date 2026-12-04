@@ -113,7 +113,7 @@ code { font-family: Consolas, monospace; color: var(--gold); }
 .notes-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
 .note-row { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 10px; align-items: start; }
 .note-row .who small { display: block; color: var(--muted); font-size: 11px; }
-.note-row textarea { font-family: inherit; font-size: 13px; width: 100%; }
+.note-row textarea, #guild-notes textarea { font-family: inherit; font-size: 13px; width: 100%; }
 .new-card { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; align-items: start; }
 #archive details.issue { border-top: 1px solid var(--border); padding-top: 6px; }
 #archive details.issue > summary { color: var(--text); font-weight: 600; }

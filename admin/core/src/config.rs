@@ -24,6 +24,8 @@ pub struct GazetteOptions<'a> {
     /// The editor's notes on members (GUID -> note) and their chance, 1 in `note_every`
     /// (notes.rs).
     pub notes: &'a std::collections::BTreeMap<String, String>,
+    /// The editor's notes on the whole guild (inside jokes), drawn with the same chance.
+    pub guild_notes: &'a [String],
     pub note_every: u32,
 }
 
@@ -65,7 +67,10 @@ pub struct Config {
     /// The editor's notes on members, by GUID (a character trait the AI may use now and
     /// then: notes.rs). Kept here only, never sent in game.
     pub member_notes: std::collections::BTreeMap<String, String>,
-    /// Chance that a member's note is given to the AI for an issue: 1 in N (0: never).
+    /// The editor's notes on the whole guild (inside jokes, anecdotes: notes.rs). Kept here
+    /// only, never sent in game.
+    pub guild_notes: Vec<String>,
+    /// Chance that a member's or the guild's note is given to the AI for an issue: 1 in N (0: never).
     pub note_every: u32,
 }
 
@@ -88,6 +93,7 @@ impl Default for Config {
             discord_webhook: String::new(),
             discord_auto: true,
             member_notes: Default::default(),
+            guild_notes: Vec::new(),
             note_every: 3,
         }
     }
@@ -124,6 +130,7 @@ impl Config {
             prompt: self.gazette_prompt(),
             request: None,
             notes: &self.member_notes,
+            guild_notes: &self.guild_notes,
             note_every: self.note_every,
         }
     }

@@ -355,12 +355,18 @@
     <!-- Membres -->
     <section class="page" id="page-members" hidden>
       <div class="card">
-        <div class="label">Notes sur les membres</div>
-        <p class="hint">Un trait de caractère par membre (« boit beaucoup, se perd souvent »). L'IA le reçoit de temps en temps, jamais plus d'une fois par numéro (gazette ou une de ses cartes), avec la consigne de ne s'en servir que si ça colle. Les notes restent sur ce PC : elles ne partent jamais en jeu.</p>
+        <div class="label">Notes de la rédaction</div>
+        <p class="hint">Des traits de caractère, anecdotes et private jokes, sur un membre (« Bast endormi contre un mur ») ou sur toute la guilde (« le Depleto gang : quand on depletait les clés mythiques sur Retail »). L'IA reçoit chaque note de temps en temps, à un seul endroit du numéro (la gazette ou une carte), comme une référence pour initiés : elle y fait allusion si ça colle, sans la recopier ni la raconter comme un fait. Les notes restent sur ce PC : elles ne partent jamais en jeu.</p>
         <div class="buttons">
           <label>Donner une note à l'IA 1 fois sur <input id="notes-every" type="number" min="0" step="1" style="width: 5em"></label>
           <span class="hint">(0 = jamais, 1 = à chaque numéro)</span>
         </div>
+        <div class="label">La guilde</div>
+        <p class="hint">Une note par case. Elle peut aller dans la gazette ou sur n'importe quelle carte du numéro.</p>
+        <div id="guild-notes" class="notes-list"></div>
+        <div class="buttons"><button id="guild-note-add">Ajouter une note</button></div>
+        <div class="label">Les membres</div>
+        <p class="hint">Une note par membre. Elle va dans la gazette si les faits le nomment, ou sur une de ses cartes ; jamais pour un membre qui refuse l'IA.</p>
         <div id="notes-list" class="notes-list"></div>
         <div class="buttons">
           <button id="notes-save">Enregistrer</button>
