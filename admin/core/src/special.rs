@@ -376,6 +376,7 @@ pub fn prepare(
         brief,
         pending_cards: Vec::new(),
         special: Some(special),
+        editions: issues::editions(ch, pending),
     })
 }
 

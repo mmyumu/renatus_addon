@@ -161,8 +161,8 @@ pub struct Brief {
     pub until: f64,
     /// A special issue's theme (special.rs), else None: a regular issue.
     pub special: Option<crate::special::Special>,
-    /// The editor's notes drawn for this issue (notes.rs): (name, note).
-    pub traits: Vec<(String, String)>,
+    /// The editor's notes given with this issue (notes.rs).
+    pub traits: Vec<crate::notes::Note>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1729,7 +1729,7 @@ pub fn prompt_with(
         .replace("{facts}", &facts.join("\n"))
 }
 
-fn extract_json(text: &str) -> Result<Value, String> {
+pub(crate) fn extract_json(text: &str) -> Result<Value, String> {
     let (Some(start), Some(end)) = (text.find('{'), text.rfind('}')) else {
         return Err("pas d'objet JSON dans la réponse".into());
     };

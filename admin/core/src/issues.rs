@@ -152,6 +152,10 @@ pub struct Selection {
     pub pending_cards: Vec<Value>,
     /// A special issue (special.rs), else None.
     pub special: Option<Special>,
+    /// Keys of the issues published or waiting in Press.lua, special ones included: the
+    /// rests of the editor's notes (notes.rs).
+    #[serde(skip)]
+    pub editions: Vec<String>,
 }
 
 impl Selection {
@@ -216,7 +220,26 @@ pub fn prepare(ch: &Chronicle, pending: &[Value], now: f64) -> Selection {
             .cloned()
             .collect(),
         special: None,
+        editions: editions(ch, pending),
     }
+}
+
+/// Keys of the issues published or waiting in Press.lua (EDITION items), special ones
+/// included.
+pub fn editions(ch: &Chronicle, pending: &[Value]) -> Vec<String> {
+    let mut out: Vec<String> = ch
+        .of_kind("EDITION")
+        .chain(
+            pending
+                .iter()
+                .filter(|i| str_of(i, "kind") == Some("EDITION")),
+        )
+        .filter_map(|e| str_of(payload(e), "edition"))
+        .map(str::to_string)
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 #[cfg(test)]

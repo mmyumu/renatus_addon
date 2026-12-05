@@ -375,7 +375,11 @@ async fn write_gazette(
                     .into(),
             );
             log(&app, lines);
-            app.state::<Shared>().state.lock().unwrap().draft = Some(Draft {
+            let shared = app.state::<Shared>();
+            let mut s = shared.state.lock().unwrap();
+            s.config.record_notes(&proposal);
+            let _ = s.config.save(&s.config_path);
+            s.draft = Some(Draft {
                 at: ops::now(),
                 proposal,
             });
@@ -406,6 +410,7 @@ async fn propose_gazette(app: AppHandle) -> Result<View, String> {
             items,
             notes: Vec::new(),
             answer: None,
+            note_uses: None,
         })
     })
     .await?;
@@ -651,14 +656,9 @@ async fn preview_gazette(app: AppHandle, keys: Vec<String>) -> Result<Preview, S
         let paths = game_paths(&cfg)?;
         let (_, ch) = ops::load(&paths)?;
         let opts = cfg.gazette_options();
-        let (b, drawn) = ops::issue_brief(&ch, &sel, &keys, &opts);
+        let (b, pool) = ops::issue_brief(&ch, &sel, &keys, &opts);
         let mut summary = ops::brief_summary(&b, ch.members().len());
-        for (name, _) in &b.traits {
-            summary.push(format!("Note sur {name} donnée à l'IA pour ce numéro."));
-        }
-        for (name, _) in drawn.cards.values() {
-            summary.push(format!("Note sur {name} donnée avec une de ses cartes."));
-        }
+        summary.extend(ops::notes_summary(&b, &pool));
         if opts.prompt != gazette::PROMPT {
             summary.insert(0, "Prompt personnalisé (Réglages).".into());
         }
@@ -924,16 +924,26 @@ async fn watch(app: AppHandle) {
                 .unwrap_or(false);
             if due {
                 // New facts only (the default selection), plus the hand-written articles.
-                let _ = job(app.clone(), "Automatique : gazette", |cfg, paths, ch| {
-                    let sel = ops::prepare(paths, ch);
-                    Ok(ops::gazette(
-                        ch,
-                        &sel,
-                        &sel.checked_keys(),
-                        cfg.articles_dir.as_deref(),
-                        &cfg.gazette_options(),
-                    ))
-                })
+                let shared = app.clone();
+                let _ = job(
+                    app.clone(),
+                    "Automatique : gazette",
+                    move |cfg, paths, ch| {
+                        let sel = ops::prepare(paths, ch);
+                        let proposal = ops::gazette(
+                            ch,
+                            &sel,
+                            &sel.checked_keys(),
+                            cfg.articles_dir.as_deref(),
+                            &cfg.gazette_options(),
+                        );
+                        let state = shared.state::<Shared>();
+                        let mut s = state.state.lock().unwrap();
+                        s.config.record_notes(&proposal);
+                        let _ = s.config.save(&s.config_path);
+                        Ok(proposal)
+                    },
+                )
                 .await;
             }
         }

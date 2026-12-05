@@ -413,7 +413,7 @@ fn run() -> Result<(), String> {
                 );
             }
             println!(
-                "Une note est donnée à l'IA 1 fois sur {} (noteEvery ; 0 = jamais).",
+                "Une note utilisée par l'IA revient au plus 1 numéro sur {} (noteEvery ; 0 = jamais, 1 = dès que ça colle).",
                 cfg.note_every
             );
         }
@@ -468,7 +468,7 @@ fn run() -> Result<(), String> {
                 println!("Aucune note sur la guilde.");
             }
             println!(
-                "Une note est donnée à l'IA 1 fois sur {} (noteEvery ; 0 = jamais).",
+                "Une note utilisée par l'IA revient au plus 1 numéro sur {} (noteEvery ; 0 = jamais, 1 = dès que ça colle).",
                 cfg.note_every
             );
         }
@@ -515,11 +515,9 @@ fn run() -> Result<(), String> {
                     println!("{mark} {}. {}{used}", c.key, c.text);
                 }
                 let opts = cfg.gazette_options();
-                let (b, drawn) = ops::issue_brief(&ch, &sel, &keys, &opts);
+                let (b, pool) = ops::issue_brief(&ch, &sel, &keys, &opts);
                 print_notes(&ops::brief_summary(&b, ch.members().len()));
-                for (id, (name, _)) in &drawn.cards {
-                    println!("Note de {name} : donnée avec la carte {id}.");
-                }
+                print_notes(&ops::notes_summary(&b, &pool));
                 println!(
                     "\n----- demande qui serait envoyée à l'IA -----\n{}",
                     gazette::prompt_in(opts.prompt, &b, opts.max_articles)
@@ -529,7 +527,11 @@ fn run() -> Result<(), String> {
             println!("Rédaction en cours (une ou deux minutes)…");
             let dir = articles_dir(&cfg, None);
             let prop = ops::gazette(&ch, &sel, &keys, dir.as_deref(), &cfg.gazette_options());
+            cfg.record_notes(&prop);
             publish(&p, &ch, prop, args.dry_run)?;
+            if !args.dry_run {
+                cfg.save(&args.config)?;
+            }
         }
         "print" => {
             let p = paths(&args, &cfg)?;
@@ -627,13 +629,15 @@ fn run() -> Result<(), String> {
             if cfg.auto_gazette && ops::issue_due(&p, &ch) {
                 let sel = ops::prepare(&p, &ch);
                 let dir = articles_dir(&cfg, None);
-                prop.extend(ops::gazette(
+                let gazette = ops::gazette(
                     &ch,
                     &sel,
                     &sel.checked_keys(),
                     dir.as_deref(),
                     &cfg.gazette_options(),
-                ));
+                );
+                cfg.record_notes(&gazette);
+                prop.extend(gazette);
             }
             publish(&p, &ch, prop, args.dry_run)?;
             if !args.dry_run {

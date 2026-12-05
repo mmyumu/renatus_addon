@@ -21,12 +21,14 @@ pub struct GazetteOptions<'a> {
     /// The exact request to send instead of building it from `prompt` (edited by hand
     /// in the window's preview).
     pub request: Option<&'a str>,
-    /// The editor's notes on members (GUID -> note) and their chance, 1 in `note_every`
-    /// (notes.rs).
+    /// The editor's notes on members (GUID -> note), given to the AI where they may fit,
+    /// resting `note_every` - 1 issues after being used (notes.rs).
     pub notes: &'a std::collections::BTreeMap<String, String>,
-    /// The editor's notes on the whole guild (inside jokes), drawn with the same chance.
+    /// The editor's notes on the whole guild (inside jokes), with the same rest.
     pub guild_notes: &'a [String],
     pub note_every: u32,
+    /// Note id -> the issue that last used it (notes.rs).
+    pub note_uses: &'a std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,8 +72,11 @@ pub struct Config {
     /// The editor's notes on the whole guild (inside jokes, anecdotes: notes.rs). Kept here
     /// only, never sent in game.
     pub guild_notes: Vec<String>,
-    /// Chance that a member's or the guild's note is given to the AI for an issue: 1 in N (0: never).
+    /// A note the AI used rests during the N - 1 regular issues after it: at most once
+    /// in N issues (0: never given, 1: never resting).
     pub note_every: u32,
+    /// Note id -> the issue that last used it (notes.rs).
+    pub note_uses: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for Config {
@@ -95,6 +100,7 @@ impl Default for Config {
             member_notes: Default::default(),
             guild_notes: Vec::new(),
             note_every: 3,
+            note_uses: Default::default(),
         }
     }
 }
@@ -132,6 +138,14 @@ impl Config {
             notes: &self.member_notes,
             guild_notes: &self.guild_notes,
             note_every: self.note_every,
+            note_uses: &self.note_uses,
+        }
+    }
+
+    /// Records the editor's notes a gazette issue used (notes.rs: they rest).
+    pub fn record_notes(&mut self, proposal: &crate::ops::Proposal) {
+        if let Some((edition, used)) = &proposal.note_uses {
+            crate::notes::record(&mut self.note_uses, edition, used);
         }
     }
 

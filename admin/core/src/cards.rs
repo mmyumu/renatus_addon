@@ -923,7 +923,7 @@ Pour chaque carte ci-dessous, écris :
 - « texte » : une phrase d'ambiance, {max_text} caractères au plus, drôle et bienveillante, fidèle aux faits donnés, sans rien inventer de vérifiable.
 - pour les cartes marquées « combattant » : « force » et « endurance », deux entiers de 0 à {stat_max}, dont la somme reste proche du budget indiqué (à {slack} près). Répartis-les selon le personnage et les faits : qui frappe fort, qui encaisse, qui fuit.
 
-{terrors}Réponds uniquement par un objet JSON :
+{terrors}{notes}Réponds uniquement par un objet JSON :
 {\"cartes\": [{\"id\": \"…\", \"nom\": \"…\", \"texte\": \"…\", \"force\": 0, \"endurance\": 0}]}
 (« force » et « endurance » seulement pour les combattants.)
 
@@ -932,11 +932,11 @@ Cartes :
 
 /// The request sent to the AI: only the cards it may write (all of `cards`: the caller
 /// splits them in batches). `taken`: given names terrors already have (taken_names).
-/// `traits`: card id -> (member, note) drawn for this issue (notes.rs).
+/// `notes`: the editor's notes this batch may use (notes.rs).
 pub fn prompt(
     cards: &[Candidate],
     taken: &HashSet<String>,
-    traits: &HashMap<String, (String, String)>,
+    notes: &[crate::notes::Note],
 ) -> String {
     let lines: Vec<String> = cards
         .iter()
@@ -950,11 +950,7 @@ pub fn prompt(
             } else {
                 String::new()
             };
-            let hint = traits
-                .get(&c.id)
-                .map(|(name, note)| crate::notes::card_hint(name, note))
-                .unwrap_or_default();
-            format!("- id {} ({}){fighter} : {}{hint}", c.id, c.rarity, c.facts)
+            format!("- id {} ({}){fighter} : {}", c.id, c.rarity, c.facts)
         })
         .collect();
     let terrors = if cards.iter().any(|c| c.ai && c.series == "terreurs") {
@@ -973,6 +969,7 @@ pub fn prompt(
     };
     PROMPT
         .replace("{terrors}", &terrors)
+        .replace("{notes}", &crate::notes::cards_block(notes))
         .replace("{stat_max}", &STAT_MAX.to_string())
         .replace("{slack}", &STAT_SLACK.to_string())
         .replace("{max_name}", &MAX_NAME.to_string())
@@ -1466,9 +1463,7 @@ mod tests {
         ];
         // Gaston is already in the album (an earlier issue)
         let mut taken: HashSet<String> = [given_name("Gaston, chasseur du rivage").unwrap()].into();
-        assert!(
-            prompt(&cards, &taken, &HashMap::new()).contains("déjà donnés dans l'album (Gaston)")
-        );
+        assert!(prompt(&cards, &taken, &[]).contains("déjà donnés dans l'album (Gaston)"));
         let answer = r#"{"cartes": [
             {"id": "T:1:A", "nom": "Gaston, le garde des Tarides", "texte": "Zélé.", "force": 5, "endurance": 4},
             {"id": "T:2:A", "nom": "Marcel, chasseur Daguéchine", "texte": "Précis.", "force": 5, "endurance": 4},
@@ -1501,7 +1496,7 @@ mod tests {
             .collect();
         let ch = chronicle_with(&bosses);
         let mut cards = candidates(&ch, &HashSet::new());
-        let p = prompt(&cards, &HashSet::new(), &HashMap::new());
+        let p = prompt(&cards, &HashSet::new(), &[]);
         assert!(p.contains("M:P-A:epic") && !p.contains("M:P-B:common"));
         let answer = r#"Voici : {"cartes": [
             {"id": "M:P-A:epic", "nom": "Dakey, l'ombre du marché", "texte": "Vend tout, même ce qui n'est pas à lui.", "force": 9, "endurance": 5},

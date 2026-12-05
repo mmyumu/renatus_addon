@@ -28,6 +28,10 @@ pub struct Proposal {
     /// The AI's raw answer (gazette only), so the editor can read what came back.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub answer: Option<String>,
+    /// A gazette issue: its key and the editor's notes the AI used in it, to record in
+    /// the settings (Config::record_notes).
+    #[serde(skip)]
+    pub note_uses: Option<(String, Vec<String>)>,
 }
 
 impl Proposal {
@@ -36,6 +40,9 @@ impl Proposal {
         self.notes.extend(other.notes);
         if other.answer.is_some() {
             self.answer = other.answer;
+        }
+        if other.note_uses.is_some() {
+            self.note_uses = other.note_uses;
         }
     }
 }
@@ -180,6 +187,7 @@ pub fn articles(dir: &Path, ch: &Chronicle) -> Proposal {
         items: found.iter().map(articles::Article::to_item).collect(),
         notes,
         answer: None,
+        note_uses: None,
     }
 }
 
@@ -276,11 +284,13 @@ pub fn gazette(
 ) -> Proposal {
     let (command, timeout, template) = (opts.command, opts.timeout, opts.template);
     let edition = &sel.edition;
-    let (b, drawn) = issue_brief(ch, sel, keys, opts);
+    let (b, pool) = issue_brief(ch, sel, keys, opts);
+    let mut used: Vec<crate::notes::Note> = Vec::new();
     let mut out = Proposal {
         items: Vec::new(),
         notes: brief_summary(&b, ch.members().len()),
         answer: None,
+        note_uses: None,
     };
     out.notes.insert(
         0,
@@ -297,6 +307,9 @@ pub fn gazette(
             .insert(1, "Prompt personnalisé (Réglages).".into());
     }
     let mut items = Vec::new();
+    let record = |used: &[crate::notes::Note]| {
+        Some((edition.clone(), used.iter().map(|n| n.id.clone()).collect()))
+    };
     let mut wanted = (template != "auto").then(|| template.to_string());
     if !b.facts.is_empty() {
         let request = match opts.request {
@@ -313,6 +326,15 @@ pub fn gazette(
                 if wanted.is_none() {
                     wanted = gazette::requested_template(&answer);
                 }
+                let titles: Vec<&str> =
+                    ai.iter().filter_map(|i| str_of(&i["p"], "title")).collect();
+                used = crate::notes::used(&answer, "articles", &b.traits, |a| {
+                    str_of(a, "title").is_some_and(|t| titles.contains(&t.trim()))
+                });
+                for n in &used {
+                    out.notes
+                        .push(format!("Clin d'œil de la gazette : note sur {}.", n.who));
+                }
                 out.answer = Some(answer);
                 items.extend(ai);
             }
@@ -328,6 +350,7 @@ pub fn gazette(
             items.push(a.clone());
         }
     }
+    out.note_uses = record(&used);
     if items.is_empty() {
         out.notes.push("Aucun article : pas de numéro.".into());
         return out;
@@ -353,49 +376,83 @@ pub fn gazette(
         // Album cards go with the regular issues.
         return out;
     }
-    let (card_items, notes) = album_cards(ch, &sel.pending_cards, edition, opts, &drawn.cards);
+    // A note the gazette used rests: not given with the cards.
+    let free: Vec<crate::notes::Note> = pool
+        .free
+        .into_iter()
+        .filter(|n| !used.contains(n))
+        .collect();
+    let (card_items, notes, on_cards) = album_cards(ch, &sel.pending_cards, edition, opts, &free);
     out.notes.extend(notes);
     out.items.extend(card_items);
+    used.extend(on_cards);
+    out.note_uses = record(&used);
     out
 }
 
-/// The brief of the facts `keys` of an issue, with the editor's notes drawn for it
-/// (notes.rs: the same draw for the preview and the writing, seeded by the issue).
+/// The brief of the facts `keys` of an issue, with the editor's notes it may use
+/// (notes.rs), and all the notes, free or resting.
 pub fn issue_brief(
     ch: &Chronicle,
     sel: &issues::Selection,
     keys: &[String],
     opts: &GazetteOptions,
-) -> (gazette::Brief, crate::notes::Draw) {
+) -> (gazette::Brief, crate::notes::Pool) {
     let mut b = sel.brief_for(keys);
-    let cards = if sel.special.is_some() || (opts.notes.is_empty() && opts.guild_notes.is_empty()) {
-        Vec::new() // album cards go with the regular issues
-    } else {
-        cards::candidates(ch, &cards::published(ch, &sel.pending_cards).0)
-    };
-    let drawn = crate::notes::draw(
+    let pool = crate::notes::pool(
         ch,
-        &b,
-        &cards,
         opts.notes,
         opts.guild_notes,
         opts.note_every,
-        crate::notes::seed(&sel.edition),
+        opts.note_uses,
+        &sel.edition,
+        &sel.editions,
     );
-    b.traits = drawn.gazette.clone();
-    (b, drawn)
+    b.traits = crate::notes::for_gazette(&b, &pool.free);
+    (b, pool)
+}
+
+/// What the editor is told about the notes of an issue (issue_brief): given with the
+/// gazette, kept for the cards, resting.
+pub fn notes_summary(b: &gazette::Brief, pool: &crate::notes::Pool) -> Vec<String> {
+    let names = |l: &mut dyn Iterator<Item = &crate::notes::Note>| {
+        l.map(|n| n.who.as_str()).collect::<Vec<_>>().join(", ")
+    };
+    let mut out = Vec::new();
+    if !b.traits.is_empty() {
+        out.push(format!(
+            "Notes proposées à l'IA, pour un clin d'œil si un fait s'y prête : {}.",
+            names(&mut b.traits.iter())
+        ));
+    }
+    let rest: Vec<&crate::notes::Note> =
+        pool.free.iter().filter(|n| !b.traits.contains(n)).collect();
+    if !rest.is_empty() && b.special.is_none() {
+        out.push(format!(
+            "Notes gardées pour les cartes : {}.",
+            names(&mut rest.into_iter())
+        ));
+    }
+    for (n, left) in &pool.resting {
+        out.push(format!(
+            "Note sur {} au repos (encore {left} numéro(s)).",
+            n.who
+        ));
+    }
+    out
 }
 
 /// The album cards published with an issue: chosen by rules, written by the AI when the
-/// members involved agreed to it (cards.rs). `traits`: notes drawn for its cards.
+/// members involved agreed to it (cards.rs). `free`: the editor's notes the cards may use;
+/// returns the items, messages and the notes used.
 pub fn album_cards(
     ch: &Chronicle,
     pending: &[Value],
     edition: &str,
     opts: &GazetteOptions,
-    traits: &std::collections::HashMap<String, (String, String)>,
-) -> (Vec<Value>, Vec<String>) {
-    let (mut items, mut notes) = new_cards(ch, pending, edition, opts, traits);
+    free: &[crate::notes::Note],
+) -> (Vec<Value>, Vec<String>, Vec<crate::notes::Note>) {
+    let (mut items, mut notes, used) = new_cards(ch, pending, edition, opts, free);
     let rerated = revise::rerate_items(ch, pending, edition);
     let count: usize = rerated
         .iter()
@@ -407,7 +464,7 @@ pub fn album_cards(
         ));
     }
     items.extend(rerated);
-    (items, notes)
+    (items, notes, used)
 }
 
 /// The rarity corrections of the published cards alone (revise::rerate_items), without
@@ -427,6 +484,7 @@ pub fn rerate(paths: &WowPaths, ch: &Chronicle) -> Proposal {
         items,
         notes,
         answer: None,
+        note_uses: None,
     }
 }
 
@@ -436,9 +494,11 @@ fn new_cards(
     pending: &[Value],
     edition: &str,
     opts: &GazetteOptions,
-    traits: &std::collections::HashMap<String, (String, String)>,
-) -> (Vec<Value>, Vec<String>) {
+    free: &[crate::notes::Note],
+) -> (Vec<Value>, Vec<String>, Vec<crate::notes::Note>) {
     let (command, timeout) = (opts.command, opts.timeout);
+    let mut free = free.to_vec();
+    let mut used = Vec::new();
     let (done, last) = cards::published(ch, pending);
     let mut list = cards::candidates(ch, &done);
     let mut taken = cards::taken_names(ch, pending);
@@ -446,6 +506,7 @@ fn new_cards(
         return (
             Vec::new(),
             vec!["Aucune nouvelle carte pour l'album.".into()],
+            used,
         );
     }
     let mut notes = Vec::new();
@@ -454,9 +515,18 @@ fn new_cards(
     let todo: Vec<cards::Candidate> = list.iter().filter(|c| c.ai).cloned().collect();
     let mut written = std::collections::HashSet::new();
     for batch in todo.chunks(cards::BATCH) {
-        match llm::run(&cards::prompt(batch, &taken, traits), command, timeout) {
+        let given = crate::notes::for_cards(batch, &free);
+        match llm::run(&cards::prompt(batch, &taken, &given), command, timeout) {
             Ok(answer) => {
                 let (done, problems) = cards::apply(&mut list, &answer, &mut taken);
+                let on_cards = crate::notes::used(&answer, "cartes", &given, |c| {
+                    str_of(c, "id").is_some_and(|id| done.contains(id))
+                });
+                for n in on_cards {
+                    notes.push(format!("Clin d'œil sur une carte : note sur {}.", n.who));
+                    free.retain(|f| f != &n);
+                    used.push(n);
+                }
                 written.extend(done);
                 notes.extend(problems);
             }
@@ -483,7 +553,7 @@ fn new_cards(
     }
     list.retain(|c| !c.ai || written.contains(&c.id));
     if list.is_empty() {
-        return (Vec::new(), notes);
+        return (Vec::new(), notes, used);
     }
     let items = cards::items(&list, edition, last);
     notes.push(format!(
@@ -492,7 +562,7 @@ fn new_cards(
         last + 1,
         last + list.len() as i64
     ));
-    (items, notes)
+    (items, notes, used)
 }
 
 /// The rival guild from the armory: GUILD_CONFIG (if it differs from the one in force)
@@ -598,6 +668,7 @@ pub fn hand_cards(
         items,
         notes: vec![format!("{count} carte(s) faite(s) main.")],
         answer: None,
+        note_uses: None,
     })
 }
 
