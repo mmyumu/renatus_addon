@@ -3587,6 +3587,11 @@ test("album : regle des boosters diffusee par un officier depuis Renatus_Admin",
     page.fields.day:SetText("2"); page.fields.cap:SetText("4")
     eq(page.src.level.qty:GetText(), "1")
     page.src.level.qty:SetText("5"); page.src.level.n:SetText("1"); page.src.level.cap:SetText("3")
+    -- the window refreshes by itself while the officer types: what was typed stays
+    Stub.fire("GUILD_ROSTER_UPDATE")
+    Adm.window:Refresh()
+    eq(page.fields.day:GetText(), "2", "saisie gardee malgre le rafraichissement")
+    eq(page.src.level.qty:GetText(), "5", "saisie gardee malgre le rafraichissement")
     page.publish:Click()
     eq(ns.Store.Dataset().boosters, 4, "2 + 3 (5 par niveau, plafond 3 de la source), plafond 4 en tout")
     eq(ns.GuildConfig.Boosters().src.level.qty, 5)

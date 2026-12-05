@@ -525,12 +525,24 @@ local function buildBoosters(f, page)
         else
             self.info:SetText("|cffd4a017En vigueur : règle par défaut (aucune règle diffusée).|r")
         end
+        -- The window refreshes on its own (roster updates, events received): the form is
+        -- filled only when shown or when the rule in force changes, never over what the
+        -- officer is typing (before v1.0.30 every refresh put the rule in force back in each
+        -- box but the focused one, and a rule went out with half its changes undone).
+        local from = ev and ev.id or "default"
+        if self.filledFrom == from then
+            self.publish:SetDisabled(not A.IsOfficer())
+            return
+        end
+        self.filledFrom = from
         local full = R.Album.Expand(rule)
-        local function set(b, v) if not b.edit:HasFocus() then b:SetText(tostring(v)) end end
+        local function set(b, v) b:SetText(tostring(v)) end
         set(self.fields.day, full.day); set(self.fields.cap, full.cap); set(self.fields.shiny, full.shiny)
         for key, s in pairs(self.src) do set(s.qty, full.src[key].qty); set(s.n, full.src[key].n); set(s.cap, full.src[key].cap) end
         self.publish:SetDisabled(not A.IsOfficer())
     end
+    -- Closed or left without publishing: next time the form shows the rule in force again.
+    page:SetScript("OnHide", function(self) self.filledFrom = nil end)
 end
 
 ------------------------------------------------------------------------
