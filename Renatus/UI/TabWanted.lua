@@ -100,8 +100,7 @@ end
 
 local function killedUs(e, ev)
     if ev.k == "PVP_CLASH" then return ev.p and ev.p.result == "loss" end
-    local k = ev.k == "DEATH" and type(ev.p) == "table" and type(ev.p.killer) == "table" and ev.p.killer
-    return k and k.pl and type(k.n) == "string" and Views.EnemyKey(k.n) == e.key or false
+    return ev.k == "DEATH" and e.beatUs[ev] == true
 end
 
 -- When this enemy last beat one of us (encounters are newest first).
@@ -238,7 +237,7 @@ local function enemyPanel(c, parent, w, h, sub)
         row.record:SetPoint("TOPRIGHT", -4, -2)
         row.record:SetJustifyH("RIGHT")
         row:SetScript("OnClick", function(self)
-            if self.item then UI.Click(); c.detail = self.item.name; c:Refresh() end
+            if self.item then UI.Click(); c.detail = self.item.display; c:Refresh() end
         end)
     end, function(row, e)
         UI.SetClassIcon(row.icon, e.class)
@@ -567,7 +566,7 @@ local function build(c)
         row.record:SetPoint("RIGHT", -10, 0)
         row.record:SetJustifyH("RIGHT")
         row.record:SetJustifyV("MIDDLE")
-        row:SetScript("OnClick", function(self) c.detail = self.item.name; c:Refresh() end)
+        row:SetScript("OnClick", function(self) c.detail = self.item.display; c:Refresh() end)
     end, function(row, e)
         UI.SetClassIcon(row.icon, e.class)
         local badges = (e.sworn and "  |cffcc2a1aENNEMI JURÉ|r" or "") .. (e.rival and "  |cffe08a1eGUILDE RIVALE|r" or "")
@@ -690,7 +689,7 @@ local function build(c)
                 roster.p.count or #roster.p.members, UI.Ago(roster.p.at or roster.t))
         end
         self.rival:SetText(line)
-        local postersList, allEnemies = Views.Wanted(ds)
+        local postersList, allEnemies, enemyKey = Views.Wanted(ds)
         -- "Seulement la guilde rivale": every view of the board (scores excepted).
         local enemies = allEnemies
         if self.rivalOnly then
@@ -708,7 +707,7 @@ local function build(c)
 
         local detailEnemy
         if self.detail then
-            for _, e in ipairs(allEnemies) do if e.key == Views.EnemyKey(self.detail) then detailEnemy = e end end
+            for _, e in ipairs(allEnemies) do if e.key == enemyKey(self.detail) then detailEnemy = e end end
         end
         self.home:SetShown(self.view == "home" and not detailEnemy)
         posters:SetShown(self.view == "posters" and not detailEnemy)

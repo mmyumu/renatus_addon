@@ -110,7 +110,7 @@ end
 function Views.EnemyKiller(ev)
     local k = type(ev.p) == "table" and ev.p.killer
     if type(k) ~= "table" or not k.pl or k.env or type(k.n) ~= "string" then return nil end
-    if ev.n and Views.EnemyKey(k.n) == Views.EnemyKey(ev.n) then return nil end
+    if ev.n and Views.SameName(k.n, ev.n) then return nil end
     return k
 end
 
@@ -265,14 +265,66 @@ end
 ------------------------------------------------------------------------
 -- Wanted Board: computed enemy records
 ------------------------------------------------------------------------
--- WoW Forever: in game a character shows its first name only ("Ladou"), the armory
--- and the guild roster its full name ("Ladou Pipø"). Both designate the same enemy,
--- so records are keyed by the first name; whatever a member types works.
-local function enemyKey(name)
-    name = tostring(name or "?"):match("^%s*(.-)%s*$")
-    return lower(name:match("^(%S+)") or name)
+-- WoW Forever: in game a character often shows its first name only ("Ladou"), the armory,
+-- the combat log and the death recap its full name ("Ladou Pipø"). Many characters share a
+-- first name ("El Pipø", "El Wrdox", "El Fetty"), so a full name is its own key; a first
+-- name alone joins the one full name it starts, and stays apart when several share it.
+local function normName(name)
+    return lower(tostring(name or "?"):match("^%s*(.-)%s*$"):gsub("%s+", " "))
 end
-Views.EnemyKey = enemyKey
+local function firstWord(name) return name:match("^(%S+)") or name end
+
+-- Same character? Equal names, or a first name alone and a full name it starts.
+function Views.SameName(a, b)
+    if type(a) ~= "string" or type(b) ~= "string" then return false end
+    a, b = normName(a), normName(b)
+    if a == b then return true end
+    local aFull, bFull = a:find(" ", 1, true), b:find(" ", 1, true)
+    return (aFull and not bFull and firstWord(a) == b) or (bFull and not aFull and firstWord(b) == a) or false
+end
+
+-- Name -> record key, given every name known (full names group by their first word).
+function Views.EnemyKeys(names)
+    local fulls = {}
+    for _, name in ipairs(names) do
+        local n = normName(name)
+        if n:find(" ", 1, true) then
+            local first = firstWord(n)
+            fulls[first] = fulls[first] or {}
+            fulls[first][n] = true
+        end
+    end
+    return function(name)
+        local n = normName(name)
+        if n:find(" ", 1, true) or not fulls[n] then return n end
+        local only
+        for full in pairs(fulls[n]) do
+            if only then return n end
+            only = full
+        end
+        return only or n
+    end
+end
+
+-- Every enemy name the dataset knows: what the record keys are computed from.
+local function enemyNames(ds)
+    local names = {}
+    local function add(n) if type(n) == "string" and n ~= "" then names[#names + 1] = n end end
+    for _, ev in ipairs(ds.events) do
+        local p = type(ev.p) == "table" and ev.p or {}
+        if ev.k == "ENEMY_SEEN" or ev.k == "ENEMY_NOTE" or ev.k == "PVP_CLASH" or ev.k == "WANTED" or ev.k == "PVP_KILL" then
+            add(p.name)
+        elseif ev.k == "DEATH" then
+            if type(p.killer) == "table" then add(p.killer.n) end
+            for _, n in ipairs(type(p.enemies) == "table" and p.enemies or {}) do add(n) end
+        end
+    end
+    local roster = ds.rival and ds.rivalRoster
+    if roster and type(roster.members) == "table" then
+        for _, m in ipairs(roster.members) do if type(m) == "table" then add(m.n) end end
+    end
+    return names
+end
 
 local function emptyRecord() return { OBS = 0, LOG = 0, MAN = 0, DED = 0 } end
 
@@ -290,13 +342,14 @@ end
 
 function Views.Enemies(ds)
     local byKey, list = {}, {}
+    local enemyKey = Views.EnemyKeys(enemyNames(ds))
     local function get(name)
         local key = enemyKey(name)
         local e = byKey[key]
         if not e then
             e = { key = key, name = name, encounters = {}, notes = {}, nicknames = {}, members = {},
                 wins = emptyRecord(), losses = emptyRecord(), presentAtDeaths = 0, swornVotes = {},
-                killedMembers = {} }
+                killedMembers = {}, beatUs = {} }
             byKey[key] = e
             table.insert(list, e)
         end
@@ -335,6 +388,7 @@ function Views.Enemies(ds)
                 elseif p.result == "loss" then
                     e.losses[ev.prov] = (e.losses[ev.prov] or 0) + 1
                     e.killedMembers[p.member or who(ev)] = true
+                    e.beatUs[ev] = true
                 end
             end
             if ev.k == "ENEMY_NOTE" then
@@ -360,11 +414,12 @@ function Views.Enemies(ds)
                 e.members[who(ev)] = true
                 e.losses[ev.prov] = (e.losses[ev.prov] or 0) + 1
                 e.killedMembers[who(ev)] = true
+                e.beatUs[ev] = true
                 table.insert(e.encounters, 1, ev)
             end
             for _, name in ipairs(p.enemies or {}) do
                 if enemyKey(name) ~= killerKey then
-                    local e = byKey[enemyKey(name)] or get(name)
+                    local e = get(name)
                     e.presentAtDeaths = e.presentAtDeaths + 1
                     table.insert(e.encounters, 1, ev)
                 end
@@ -373,10 +428,12 @@ function Views.Enemies(ds)
     end
     -- Our own members are never enemies (a name misread, a duel, an older record).
     local ours = {}
-    for _, r in ipairs(ds.roster or {}) do if type(r.name) == "string" then ours[enemyKey(r.name)] = true end end
-    for _, ev in ipairs(ds.events) do if type(ev.n) == "string" then ours[enemyKey(ev.n)] = true end end
+    for _, r in ipairs(ds.roster or {}) do if type(r.name) == "string" then ours[#ours + 1] = r.name end end
+    for _, ev in ipairs(ds.events) do if type(ev.n) == "string" then ours[#ours + 1] = ev.n end end
+    local ourKeys = {}
+    for _, n in ipairs(ours) do ourKeys[enemyKey(n)] = true end
     for i = #list, 1, -1 do
-        if ours[list[i].key] then byKey[list[i].key] = nil; table.remove(list, i) end
+        if ourKeys[list[i].key] then byKey[list[i].key] = nil; table.remove(list, i) end
     end
     -- Rival guild: every member known from the armory is listed, met or not
     -- (in game "Ladou", on the armory "Ladou Pipø"); anyone seen in that guild is flagged.
@@ -390,7 +447,9 @@ function Views.Enemies(ds)
             local at = roster.at or 0
             for _, m in ipairs(roster.members) do
                 if type(m) == "table" and type(m.n) == "string" then
-                    local e = byKey[enemyKey(m.n)] or get(m.n:match("^(%S+)") or m.n)
+                    -- named by its first name, as in game, unless other characters share it
+                    local first = m.n:match("^(%S+)") or m.n
+                    local e = byKey[enemyKey(m.n)] or get(enemyKey(first) == enemyKey(m.n) and first or m.n)
                     e.rival, e.armory, e.fullName = true, m, m.n
                     e.guild = e.guild or roster.guild
                     e.class = e.class or m.cl
@@ -425,7 +484,7 @@ function Views.Enemies(ds)
         if (a.level or 0) ~= (b.level or 0) then return (a.level or 0) > (b.level or 0) end
         return a.key < b.key
     end)
-    return list, byKey
+    return list, byKey, enemyKey
 end
 
 function Views.Total(record) return record.OBS + record.LOG + record.MAN + (record.DED or 0) end
@@ -448,7 +507,7 @@ function Views.PvpScore(ds, enemies)
 end
 
 function Views.Wanted(ds)
-    local enemies, byKey = Views.Enemies(ds)
+    local enemies, byKey, enemyKey = Views.Enemies(ds)
     local closed = {}
     for _, ev in ipairs(ds.events) do
         if ev.k == "WANTED_CLOSE" and ev.refs then closed[ev.refs[1]] = ev end
@@ -459,7 +518,7 @@ function Views.Wanted(ds)
             table.insert(posters, { ev = ev, enemy = byKey[enemyKey(ev.p.name)] })
         end
     end
-    return posters, enemies
+    return posters, enemies, enemyKey
 end
 
 ------------------------------------------------------------------------

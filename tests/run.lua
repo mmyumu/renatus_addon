@@ -2149,6 +2149,34 @@ test("tableau de chasse : les champs de bataille et les arenes ne comptent pas",
     eq(#byKey["embusque"].encounters, 1)
 end)
 
+test("tableau de chasse : un prenom partage ne fait pas d'un autre un rival (El Pipo / El Wrdox)", function()
+    local ns = boot()
+    local ds = { rival = "Cest Dieu qui pilote",
+        rivalRoster = { guild = "Cest Dieu qui pilote", at = 50, members = { { n = "El Pipø", lvl = 9, cl = "PRIEST" } } },
+        events = {
+            { k = "PVP_KILL", t = 300, p = { name = "El Wrdox", guild = "Team H", class = "MAGE", level = 50 }, prov = "OBS" },
+            { k = "DEATH", t = 250, p = { killer = { n = "El Guzmán", pl = true, gd = "F a t b o i" } }, prov = "OBS", n = "Pokaï" },
+            { k = "ENEMY_SEEN", t = 200, p = { name = "El", guild = "Team H" }, prov = "OBS" },
+            { k = "ENEMY_SEEN", t = 100, p = { name = "Ladou", guild = "Cest Dieu qui pilote" }, prov = "OBS" },
+        } }
+    local enemies, byKey, keyOf = ns.Views.Enemies(ds)
+    local _, rival = ns.Views.PvpScore(ds, enemies)
+    eq(rival.w, 0, "la victoire sur El Wrdox (Team H) ne compte pas contre la rivale")
+    eq(rival.l, 0, "la defaite contre El Guzman non plus")
+    eq(byKey["el wrdox"].rival, nil); eq(byKey["el wrdox"].guild, "Team H")
+    eq(byKey["el pipø"].rival, true, "le rival de l'armurerie a sa propre fiche")
+    eq(#byKey["el pipø"].encounters, 0)
+    eq(byKey["el"].rival, nil, "un El vu sans nom complet reste a part")
+    eq(keyOf("El"), "el", "prenom ambigu")
+    eq(keyOf("Ladou"), "ladou", "prenom seul sans nom complet connu")
+    eq(ns.Views.SameName("Ladou", "Ladou Pipø"), true)
+    eq(ns.Views.SameName("El Wrdox", "El Pipø"), false)
+    -- a first name alone still joins the only full name it starts
+    table.insert(ds.events, { k = "ENEMY_SEEN", t = 50, p = { name = "Ladou Pipø", guild = "Cest Dieu qui pilote" }, prov = "OBS" })
+    enemies, byKey, keyOf = ns.Views.Enemies(ds)
+    eq(keyOf("ladou"), "ladou pipø"); eq(#byKey["ladou pipø"].encounters, 2)
+end)
+
 test("tableau de chasse : repartir de 0-0 a une date, sans rien effacer, pour toute la guilde", function()
     local ns, A = bootAdmin({ specIndex = 1, rank = 1, roster = OFFICERS })
     local ds = { rival = "Les Crocs", events = {
@@ -2305,7 +2333,8 @@ test("armurerie : effectif publie (EXT) et affiche sur la fiche de l'ennemi", fu
     local posters, enemies = ns.Views.Wanted(ns.Store.Dataset())
     eq(#enemies, 2, "pas de doublon pour le nom complet")
     eq(posters[1].enemy, enemies[1])
-    eq(ns.Views.EnemyKey("Ladou Pipø"), ns.Views.EnemyKey("ladou"))
+    local _, _, keyOf = ns.Views.Enemies(ns.Store.Dataset())
+    eq(keyOf("Ladou Pipø"), keyOf("ladou"))
     c:Refresh()
     c.detail = nil; c.view = "registry"; c:Refresh()
     assert(c.registry.rows[1].name:GetText():find("Ladou Pipø"), "registre : nom complet")

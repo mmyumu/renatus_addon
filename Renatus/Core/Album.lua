@@ -360,7 +360,7 @@ function Album.Legacy(ds)
         for _ in pairs(e.killedMembers or {}) do losses = losses + 1 end
         if e.sworn or losses > 0 or #e.encounters >= 3 then
             add({ id = "E:" .. e.key, series = "sworn", rarity = e.sworn and "epic" or (losses >= 2 and "rare" or "uncommon"),
-                name = e.name, class = e.class, icon = not e.class and "Interface\\Icons\\Ability_DualWield" or nil,
+                name = e.display, class = e.class, icon = not e.class and "Interface\\Icons\\Ability_DualWield" or nil,
                 flavor = e.nickname and ("« " .. e.nickname .. " »")
                     or (losses > 0 and ("A envoyé " .. losses .. " des nôtres au cimetière."))
                     or (e.swornReason or (#e.encounters .. " rencontres. Il commence à nous connaître.")) })
