@@ -96,6 +96,30 @@ pub fn date_label(t: f64) -> String {
     format!("{} {} {}", d.day(), MONTHS[d.month0() as usize], d.year())
 }
 
+/// Days of the facts an issue covers: "Faits du 5 au 12 décembre". Evenings run past
+/// midnight: an issue written before 6 a.m. covers up to the day before.
+pub fn period_label(since: f64, till: f64) -> String {
+    use chrono::Datelike;
+    let end = since.max(till - 6.0 * 3600.0);
+    let (a, b) = (local(since), local(end));
+    let month = |d: &chrono::DateTime<chrono::Local>| MONTHS[d.month0() as usize];
+    if a.year() != b.year() {
+        format!("Faits du {} au {}", date_label(since), date_label(end))
+    } else if a.month() != b.month() {
+        format!(
+            "Faits du {} {} au {} {}",
+            a.day(),
+            month(&a),
+            b.day(),
+            month(&b)
+        )
+    } else if a.day() != b.day() {
+        format!("Faits du {} au {} {}", a.day(), b.day(), month(&b))
+    } else {
+        format!("Faits du {} {}", a.day(), month(&a))
+    }
+}
+
 fn week_start(t: f64) -> i64 {
     use chrono::{Datelike, Timelike};
     let d = local(t);
@@ -2075,8 +2099,9 @@ fn masthead(cv: &mut Canvas, ed: &Edition, guild: Option<&str>) {
     cv.rule(X0 - 8.0, 166.0, w - 2.0 * X0 + 16.0, 1.5, 1.0);
     let count = ed.articles.len();
     let info = format!(
-        "{}   ·   {count} article{}   ·   Prix : un sou de cuivre",
+        "{}   ·   {}   ·   {count} article{}   ·   Prix : un sou de cuivre",
         issue_label(ed),
+        period_label(ed.since, ed.till),
         if count > 1 { "s" } else { "" }
     );
     let iw = width(Face::Body, TEXT, &info);
@@ -2258,6 +2283,31 @@ mod tests {
             events: m,
             ..Chronicle::default()
         }
+    }
+
+    #[test]
+    fn period_of_an_issue() {
+        use chrono::TimeZone;
+        let at = |m, d, h, min| {
+            chrono::Local
+                .with_ymd_and_hms(2026, m, d, h, min, 0)
+                .unwrap()
+                .timestamp() as f64
+        };
+        assert_eq!(
+            period_label(at(12, 5, 2, 50), at(12, 13, 0, 0)),
+            "Faits du 5 au 12 décembre",
+            "written after midnight: up to the day before"
+        );
+        assert_eq!(
+            period_label(at(11, 28, 21, 0), at(12, 3, 22, 0)),
+            "Faits du 28 novembre au 3 décembre"
+        );
+        assert_eq!(
+            period_label(at(12, 3, 1, 0), at(12, 3, 4, 0)),
+            "Faits du 3 décembre",
+            "never before the start"
+        );
     }
 
     fn article(id: &str, t: f64, edition: &str, order: i64, words: usize) -> Value {

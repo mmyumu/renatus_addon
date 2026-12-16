@@ -127,7 +127,8 @@ local function refreshFront(c, ds, edition)
 
     f.topLeft:SetText(guild and ("Le journal de <" .. guild .. ">") or "Le journal de la guilde")
     f.topRight:SetText(number)
-    f.info:SetText(label .. "   ·   " .. (edition and (#edition.articles .. " article" .. (#edition.articles > 1 and "s" or "")) or "Numéro zéro")
+    local period = edition and not c.preview and edition.period
+    f.info:SetText(label .. (period and ("   ·   " .. period) or "") .. "   ·   " .. (edition and (#edition.articles .. " article" .. (#edition.articles > 1 and "s" or "")) or "Numéro zéro")
         .. "   ·   Prix : un sou de cuivre")
     f.runInfo:SetText(number .. "  ·  " .. label)
     f.runTitle:SetText(NP.Upper(pg.title or ("Page " .. c.page)))

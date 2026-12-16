@@ -533,6 +533,20 @@ function Views.DateLabel(t)
     return ("%d %s %d"):format(d.day, MONTHS[d.month], d.year)
 end
 
+-- Days of the facts an issue covers: "Faits du 5 au 12 décembre". Evenings run past
+-- midnight: an issue written before 6 a.m. covers up to the day before.
+function Views.PeriodLabel(since, till)
+    local a, b = date("*t", since), date("*t", math.max(since, till - 6 * 3600))
+    if a.year ~= b.year then
+        return ("Faits du %s au %s"):format(Views.DateLabel(since), Views.DateLabel(math.max(since, till - 6 * 3600)))
+    elseif a.month ~= b.month then
+        return ("Faits du %d %s au %d %s"):format(a.day, MONTHS[a.month], b.day, MONTHS[b.month])
+    elseif a.day ~= b.day then
+        return ("Faits du %d au %d %s"):format(a.day, b.day, MONTHS[b.month])
+    end
+    return ("Faits du %d %s"):format(a.day, MONTHS[a.month])
+end
+
 -- Monday 00:00 of the week containing t.
 local function weekStart(t)
     local d = date("*t", t)
@@ -753,6 +767,7 @@ function Views.Editions(ds)
             lastRegular = e
         end
         e.label = "Paru le " .. Views.DateLabel(e.t)
+        e.period = Views.PeriodLabel(e.since, e.till)
         for _, a in ipairs(e.articles) do
             for _, id in ipairs(a.refs or {}) do
                 if cited[id] == nil then cited[id] = e end

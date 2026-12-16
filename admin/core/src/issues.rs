@@ -144,6 +144,9 @@ pub struct Selection {
     pub until: f64,
     /// Whether `since` comes from a previous issue (else the last FIRST_DAYS days).
     pub after_issue: bool,
+    /// Whether that previous issue is still waiting in Press.lua (written, not yet
+    /// published or ignored in game): until then it counts as the last issue.
+    pub issue_pending: bool,
     pub candidates: Vec<Candidate>,
     #[serde(skip)]
     pub brief: Brief,
@@ -179,6 +182,7 @@ impl Selection {
 
 pub fn prepare(ch: &Chronicle, pending: &[Value], now: f64) -> Selection {
     let last = last_issue_end(ch, pending).filter(|t| *t < now);
+    let published = last_issue_end(ch, &[]).filter(|t| *t < now);
     let since = last.unwrap_or(now - FIRST_DAYS * DAY);
     let from = since.min(now - LOOKBACK_DAYS * DAY);
     let brief = gazette::build_split(ch, from, now, since);
@@ -212,6 +216,7 @@ pub fn prepare(ch: &Chronicle, pending: &[Value], now: f64) -> Selection {
         since,
         until: now,
         after_issue: last.is_some(),
+        issue_pending: last.is_some() && last != published,
         candidates,
         brief,
         pending_cards: pending
@@ -285,6 +290,7 @@ mod tests {
         ];
         let s = prepare(&ch, &pending, now);
         assert!(s.after_issue);
+        assert!(!s.issue_pending, "the last issue is published");
         assert_eq!(
             s.since,
             now - 5.0 * DAY,
@@ -315,6 +321,27 @@ mod tests {
             told.when,
             "or from an older fact ticked"
         );
+    }
+
+    #[test]
+    fn an_issue_waiting_in_game_is_the_last_one() {
+        let now = 100.0 * DAY;
+        let mut layout = ev("A:10", "EDITION", now - 9.0 * DAY, json!({"edition": "E1"}));
+        layout["p"]["till"] = json!(now - 9.0 * DAY);
+        let ch = chronicle(vec![
+            ev("A:1", "AI_CONSENT", 0.0, json!({"ok": true})),
+            layout,
+        ]);
+        let pending = vec![
+            json!({"id": "ia:E2:maquette", "kind": "EDITION", "t": now - DAY,
+            "p": {"edition": "E2", "till": now - DAY}}),
+        ];
+        let s = prepare(&ch, &pending, now);
+        assert!(s.after_issue && s.issue_pending);
+        assert_eq!(s.since, now - DAY, "the issue waiting in game");
+        let s = prepare(&ch, &[], now);
+        assert!(!s.issue_pending);
+        assert_eq!(s.since, now - 9.0 * DAY);
     }
 
     #[test]

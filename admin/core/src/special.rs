@@ -372,6 +372,7 @@ pub fn prepare(
         since,
         until,
         after_issue: false,
+        issue_pending: false,
         candidates,
         brief,
         pending_cards: Vec::new(),

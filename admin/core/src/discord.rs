@@ -118,9 +118,10 @@ fn title(ed: &Edition) -> String {
 pub fn content(ed: &Edition, pages: usize) -> String {
     let n = ed.articles.len();
     let mut out = format!(
-        "## {}\nParu le {}  ·  {n} article{}  ·  {pages} page{}\n",
+        "## {}\nParu le {}  ·  {}  ·  {n} article{}  ·  {pages} page{}\n",
         title(ed),
         date_label(ed.t),
+        crate::print::period_label(ed.since, ed.till),
         if n > 1 { "s" } else { "" },
         if pages > 1 { "s" } else { "" },
     );

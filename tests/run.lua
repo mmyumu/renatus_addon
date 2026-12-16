@@ -4363,6 +4363,14 @@ test("numeros : deux parutions la meme semaine = deux numeros ; evenements cites
     eq(byKey.E2.layout, nil)
     eq(cited[old.id], byKey.E1); eq(cited[fresh.id], byKey.E2)
     assert(byKey.E1.label:find("^Paru le "), byKey.E1.label)
+    assert(byKey.E1.period:find("^Faits du "), byKey.E1.period)
+    local night = time({ year = 2026, month = 12, day = 5, hour = 2, min = 50 })
+    eq(ns.Views.PeriodLabel(night, time({ year = 2026, month = 12, day = 13, hour = 0, min = 0 })),
+        "Faits du 5 au 12 décembre", "ecrit apres minuit : jusqu'a la veille")
+    eq(ns.Views.PeriodLabel(time({ year = 2026, month = 11, day = 28, hour = 21 }), time({ year = 2026, month = 12, day = 3, hour = 22 })),
+        "Faits du 28 novembre au 3 décembre")
+    eq(ns.Views.PeriodLabel(time({ year = 2026, month = 12, day = 3, hour = 1 }), time({ year = 2026, month = 12, day = 3, hour = 4 })),
+        "Faits du 3 décembre", "jamais avant le debut")
     ns.UI.Open("journal")
     local marked = 0
     for _, row in ipairs(RenatusMainFrame.containers.journal.list.rows) do

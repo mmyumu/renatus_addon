@@ -442,10 +442,15 @@ function fillFacts() {
   const recent = selection.candidates.filter((c) => c.recent).length;
   const sp = selection.special;
   $("facts-default").textContent = sp ? "Par défaut" : selection.afterIssue ? "Depuis le dernier numéro" : "Par défaut (30 jours)";
+  // A previous issue still waiting in game is the last one: said, or "since the last
+  // issue" would seem to ignore the one published.
+  const last = selection.issuePending
+    ? `Depuis le dernier numéro, en attente de validation en jeu (écrit le ${day(selection.since)} ; l'ignorer dans Gazette > Rédaction pour repartir du précédent)`
+    : `Depuis le dernier numéro (écrit le ${day(selection.since)})`;
   $("selection-title").textContent = sp
     ? `Hors-série « ${sp.title} » : ${selection.candidates.length} fait(s) du ${day(selection.since)} au ${day(selection.until)}`
     : selection.afterIssue
-    ? `Depuis le dernier numéro (écrit le ${day(selection.since)}) : ${recent} fait(s) nouveau(x), plus ${selection.candidates.length - recent} des 30 derniers jours`
+    ? `${last} : ${recent} fait(s) nouveau(x), plus ${selection.candidates.length - recent} des 30 derniers jours`
     : `30 derniers jours (aucun numéro paru, ou remise à zéro) : ${recent} fait(s)`;
   countFacts();
 }
