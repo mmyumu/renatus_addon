@@ -1482,6 +1482,32 @@ test("debit limite : rafale de 4 puis 1 message par 1,2 s", function()
     eq(#S.sent, 10)
 end)
 
+test("file d'envoi : priorite puis ordre d'arrivee, le message entame reste en tete", function()
+    local ns, S = boot({ specIndex = 1, me = ALICE })
+    local P = ns.Transport.PRIORITY
+    ns.Transport.Send(("L"):rep(600), P.HISTORY)   -- 3 chunks
+    Stub.advance(0.1)                               -- burst: 3 chunks + nothing else queued
+    eq(#S.sent, 3)
+    ns.Transport.Send(("H"):rep(600), P.HISTORY)
+    Stub.advance(0.1)                               -- 4th token: first chunk of H
+    for _, p in ipairs({ "RECENT", "LIVE", "CONTROL", "LIVE", "HISTORY" }) do
+        ns.Transport.Send(p, P[p])
+    end
+    Stub.advance(30)
+    local order = {}
+    for i = 5, 11 do order[#order + 1] = S.sent[i].msg:sub(2, 8) end
+    eq(table.concat(order, ","), "HHHHHHH,HHHHHHH,CONTROL,LIVE,LIVE,RECENT,HISTORY")
+end)
+
+test("file d'envoi : des milliers de messages en file restent bon marche", function()
+    local ns = boot({ specIndex = 1, me = ALICE })
+    local P = ns.Transport.PRIORITY
+    local start = os.clock()
+    for i = 1, 20000 do ns.Transport.Send("x", (i % 2 == 0) and P.RECENT or P.HISTORY) end
+    eq(ns.Transport.QueueLength(), 20000)
+    eq(os.clock() - start < 1, true, "insertion trop lente : " .. (os.clock() - start) .. " s")
+end)
+
 print("Synchro : priorites et rattrapage")
 
 local GUILD = "Les Testeurs-Forever"

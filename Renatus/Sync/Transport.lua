@@ -88,13 +88,19 @@ function Transport.Send(make, priority)
         make = function() return text end
     end
     queueSeq = queueSeq + 1
-    table.insert(queue, { prio = priority or Transport.PRIORITY.EVENT, seq = queueSeq, make = make })
-    table.sort(queue, function(a, b)
-        -- a message already in progress goes first (otherwise its chunks get interleaved)
-        if (a.parts ~= nil) ~= (b.parts ~= nil) then return a.parts ~= nil end
-        if a.prio ~= b.prio then return a.prio < b.prio end
-        return a.seq < b.seq
-    end)
+    local prio = priority or Transport.PRIORITY.EVENT
+    -- Inserted in place (by priority, then arrival): the queue stays sorted. Sorting it
+    -- whole at every send made a catch-up page (120 events queued at once, behind a long
+    -- queue) run past the client's script time limit (16/12/2026: "script ran too long"
+    -- in the Q handler). Only the head can be a message in progress (pump): it stays first,
+    -- or its chunks get interleaved.
+    local lo, hi = 1, #queue + 1
+    if queue[1] and queue[1].parts then lo = 2 end
+    while lo < hi do
+        local mid = math.floor((lo + hi) / 2)
+        if queue[mid].prio <= prio then lo = mid + 1 else hi = mid end
+    end
+    table.insert(queue, lo, { prio = prio, seq = queueSeq, make = make })
 end
 
 local function split(text)
