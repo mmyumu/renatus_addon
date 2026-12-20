@@ -676,9 +676,15 @@ function Store.FindInRoster(roster, guid, name)
     if type(name) ~= "string" then return nil end
     name = name:gsub("%-.*$", "")
     for _, m in ipairs(roster) do if m.name == name then return m end end
-    local first = name:lower()
-    for _, m in ipairs(roster) do if m.first and m.first:lower() == first then return m end end
-    return nil
+    -- A first name several members share (a main and an alt) names no one.
+    local first, found = name:lower(), nil
+    for _, m in ipairs(roster) do
+        if m.first and m.first:lower() == first then
+            if found then return nil end
+            found = m
+        end
+    end
+    return found
 end
 
 function Store.Count()

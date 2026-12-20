@@ -714,6 +714,7 @@ fn counters_fact(
     who: &str,
     evs: &[&Value],
     allowed: &BTreeSet<String>,
+    member_named: impl Fn(&str) -> Option<String>,
 ) -> (Option<(f64, String, Vec<String>)>, usize) {
     let mut sums: BTreeMap<&str, f64> = BTreeMap::new();
     let mut emotes: BTreeMap<(String, String), f64> = BTreeMap::new();
@@ -748,7 +749,8 @@ fn counters_fact(
             let (Some(token), Some(to)) = (str_of(x, "e"), str_of(x, "to")) else {
                 continue;
             };
-            if !allowed.contains(to) {
+            let to = member_named(to).unwrap_or_default();
+            if !allowed.contains(&to) {
                 dropped += 1;
                 continue;
             }
@@ -892,8 +894,9 @@ pub fn build_split(ch: &Chronicle, since: f64, until: f64, split: f64) -> Brief 
     let mut members: BTreeSet<String> = authors.values().cloned().collect();
     for e in ch.of_kind("EXPEDITION") {
         for p in e.get("pt").and_then(Value::as_array).into_iter().flatten() {
-            if let Some(n) = str_of(p, "n") {
-                members.insert(n.to_string());
+            // a first name several characters share names no one: left out
+            if let Some(n) = str_of(p, "n").and_then(|n| ch.member_named(&authors, n)) {
+                members.insert(n);
             }
         }
     }
@@ -1031,7 +1034,12 @@ pub fn build_split(ch: &Chronicle, since: f64, until: f64, split: f64) -> Brief 
             }
             "DEATH_CAUSE" => {
                 let victim = s(p, "victim");
-                if !victim.is_empty() && !allowed.contains(&victim) {
+                let victim = if victim.is_empty() {
+                    victim
+                } else {
+                    ch.member_named(&authors, &victim).unwrap_or_default()
+                };
+                if !allowed.contains(&victim) {
                     exclude("nomme un membre sans consentement", 1);
                     continue;
                 }
@@ -1062,16 +1070,13 @@ pub fn build_split(ch: &Chronicle, since: f64, until: f64, split: f64) -> Brief 
                     .and_then(Value::as_array)
                     .map(|l| l.iter().collect())
                     .unwrap_or_default();
+                let mate = |x: &Value| str_of(x, "n").and_then(|n| ch.member_named(&authors, n));
                 let kept: Vec<String> = pt
                     .iter()
-                    .filter_map(|x| str_of(x, "n"))
-                    .filter(|n| allowed.contains(*n))
-                    .map(str::to_string)
+                    .filter_map(|x| mate(x))
+                    .filter(|n| allowed.contains(n))
                     .collect();
-                let hidden = pt
-                    .iter()
-                    .filter(|x| str_of(x, "n").is_none_or(|n| !allowed.contains(n)))
-                    .count();
+                let hidden = pt.len() - kept.len();
                 let place = Some(s(p, "inst"))
                     .filter(|x| !x.is_empty())
                     .unwrap_or(zone.clone());
@@ -1080,7 +1085,7 @@ pub fn build_split(ch: &Chronicle, since: f64, until: f64, split: f64) -> Brief 
                     .to_string();
                 t += &format!(" : groupe mené par {who}");
                 let others_named: Vec<&String> = kept.iter().filter(|n| **n != who).collect();
-                if !kept.is_empty() {
+                if !others_named.is_empty() {
                     t += &format!(
                         " avec {}",
                         others_named
@@ -1121,7 +1126,8 @@ pub fn build_split(ch: &Chronicle, since: f64, until: f64, split: f64) -> Brief 
             "PVP_CLASH" => {
                 let member = Some(s(p, "member"))
                     .filter(|x| !x.is_empty())
-                    .unwrap_or(who.clone());
+                    .map_or(Some(who.clone()), |m| ch.member_named(&authors, &m))
+                    .unwrap_or_default();
                 if !allowed.contains(&member) {
                     exclude("nomme un membre sans consentement", 1);
                     continue;
@@ -1388,7 +1394,7 @@ pub fn build_split(ch: &Chronicle, since: f64, until: f64, split: f64) -> Brief 
     }
     for ((author, _), evs) in &counters {
         let who = authors.get(author).cloned().unwrap_or_else(|| "?".into());
-        let (fact, dropped) = counters_fact(&who, evs, &allowed);
+        let (fact, dropped) = counters_fact(&who, evs, &allowed, |n| ch.member_named(&authors, n));
         if dropped > 0 {
             exclude("nomme un membre sans consentement", dropped);
         }
@@ -1665,7 +1671,7 @@ pub fn prompt_with(
         })
         .map(|(n, s)| format!("{n} ({s})"))
         .collect();
-    let sex_line = if sexes.is_empty() {
+    let mut sex_line = if sexes.is_empty() {
         String::new()
     } else {
         format!(
@@ -1673,6 +1679,21 @@ pub fn prompt_with(
             sexes.join(", ")
         )
     };
+    // Characters sharing a first name (a main and an alt) carry their full name in the facts.
+    let mut by_first: BTreeMap<String, Vec<&String>> = BTreeMap::new();
+    for n in &brief.allowed {
+        by_first
+            .entry(crate::chronicle::first_word(n).to_lowercase())
+            .or_default()
+            .push(n);
+    }
+    for same in by_first.values().filter(|l| l.len() > 1) {
+        let list: Vec<&str> = same.iter().map(|n| n.as_str()).collect();
+        sex_line += &format!(
+            "{} sont des personnages différents : nomme-les toujours par leur nom complet (« portrait » compris), ne les confonds jamais.\n",
+            list.join(" et ")
+        );
+    }
     let past = if brief.past.is_empty() {
         String::new()
     } else {
@@ -1861,10 +1882,15 @@ pub fn check(
                 .allowed
                 .iter()
                 .find(|n| n.to_lowercase() == portrait.to_lowercase());
+            // Named in full, or by the first name of the full name chosen.
+            let named = |n: &String| {
+                let first = crate::chronicle::first_word(n).to_string();
+                Names::new([n, &first])
+                    .find(&format!("{title}\n{body}"))
+                    .is_some()
+            };
             match known {
-                Some(n) if Names::new([n]).find(&format!("{title}\n{body}")).is_some() => {
-                    Some(n.clone())
-                }
+                Some(n) if named(n) => Some(n.clone()),
                 _ => {
                     notes.push(format!(
                         "{label} : portrait de « {portrait} » refusé (pas nommé dans l'article ou sans consentement)"
@@ -2061,6 +2087,85 @@ mod tests {
         assert!(notes[0].contains("F9"));
         assert!(notes[1].contains("« Bob »"), "{notes:?}");
         assert!(check(&brief, "pas de json", "x", MAX_ARTICLES).1[0].contains("illisible"));
+    }
+
+    /// A main and an alt of the same first name ("Renaa"), with the guild roster.
+    fn twins() -> Chronicle {
+        let events = [
+            ev("M:1", "M", "Renaa", "AI_CONSENT", 100, json!({"ok": true})),
+            ev("G:1", "G", "Renaa", "AI_CONSENT", 100, json!({"ok": true})),
+            ev("M:2", "M", "Renaa", "CARD_PROFILE", 100, json!({"sex": 3})),
+            ev("G:2", "G", "Renaa", "CARD_PROFILE", 200, json!({"sex": 2})),
+            ev("M:3", "M", "Renaa", "LEVEL_UP", 1000, json!({"lvl": 60})),
+            ev("G:3", "G", "Renaa", "LEVEL_UP", 1001, json!({"lvl": 6})),
+            // an old expedition: a group mate known by first name only
+            ev(
+                "M:4",
+                "M",
+                "Renaa",
+                "EXPEDITION",
+                1002,
+                json!({"type": "dungeon", "inst": "Zul'Farrak", "bosses": ["Antu'sul"]}),
+            ),
+        ];
+        let mut ch = Chronicle {
+            events: events.into_iter().collect(),
+            monitor: json!({"roster": {"members": [
+                {"name": "Renaa Fitzherak", "guid": "M", "class": "DRUID", "level": 60},
+                {"name": "Renaa Gold", "guid": "G", "class": "ROGUE", "level": 6},
+            ]}}),
+            ..Chronicle::default()
+        };
+        ch.events["M:4"]["pt"] = json!([{"n": "Renaa"}, {"g": "G", "n": "Renaa"}]);
+        ch.name_members();
+        ch
+    }
+
+    #[test]
+    fn a_shared_first_name_is_given_in_full() {
+        let ch = twins();
+        assert_eq!(ch.members()["M"], "Renaa Fitzherak");
+        assert_eq!(ch.members()["G"], "Renaa Gold");
+        assert_eq!(
+            ch.member_named(&ch.members(), "Renaa"),
+            None,
+            "who it is cannot be told"
+        );
+        assert_eq!(
+            ch.member_named(&ch.members(), "renaa gold").as_deref(),
+            Some("Renaa Gold")
+        );
+        assert_eq!(
+            ch.member_named(&ch.members(), "Gorbash").as_deref(),
+            Some("Gorbash")
+        );
+        let brief = build(&ch, 0.0, 2000.0);
+        let all: String = brief.facts.iter().map(|f| f.text.clone() + "\n").collect();
+        assert!(
+            all.contains("Renaa Fitzherak atteint le niveau 60"),
+            "{all}"
+        );
+        assert!(all.contains("Renaa Gold atteint le niveau 6"), "{all}");
+        assert!(
+            all.contains("avec Renaa Gold"),
+            "the mate known by GUID: {all}"
+        );
+        assert!(!brief.forbidden.contains("Renaa"), "{:?}", brief.forbidden);
+        assert_eq!(brief.sexes.get("Renaa Fitzherak"), Some(&"femme"));
+        assert_eq!(brief.sexes.get("Renaa Gold"), Some(&"homme"));
+        let p = prompt(&brief, MAX_ARTICLES);
+        assert!(
+            p.contains("Renaa Fitzherak et Renaa Gold sont des personnages différents"),
+            "{p}"
+        );
+        // the portrait: the full name, even if the article says "Renaa"; never the first name
+        let answer = r#"{"articles": [
+            {"title": "Renaa au sommet", "body": "Renaa atteint le niveau 60.", "refs": ["F1"], "portrait": "Renaa Fitzherak"},
+            {"title": "Renaa encore", "body": "Renaa monte.", "refs": ["F1"], "portrait": "Renaa"}
+        ]}"#;
+        let (items, notes) = check(&brief, answer, "E", MAX_ARTICLES);
+        assert_eq!(items[0]["p"]["portrait"], "Renaa Fitzherak", "{notes:?}");
+        assert!(items[1]["p"].get("portrait").is_none());
     }
 
     #[test]

@@ -81,6 +81,7 @@ pub fn load(paths: &WowPaths) -> Result<(PathBuf, Chronicle), String> {
         &crate::archive::path_for(&sv),
         &mut ch.events,
     )?);
+    ch.name_members();
     Ok((sv, ch))
 }
 

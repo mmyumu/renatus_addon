@@ -45,6 +45,31 @@ pub fn payload(e: &Value) -> &Value {
     e.get("p").unwrap_or(&EMPTY)
 }
 
+/// How members are named (`Chronicle::members`).
+struct Naming {
+    /// GUID -> name recorded in their events.
+    authors: BTreeMap<String, String>,
+    /// GUID -> full roster name.
+    roster: BTreeMap<String, String>,
+    /// Lowercase first names several characters share.
+    shared: BTreeSet<String>,
+}
+
+impl Naming {
+    fn pick(&self, guid: &str, name: &str) -> String {
+        match self.roster.get(guid) {
+            Some(full) if self.shared.contains(&first_word(name).to_lowercase()) => full.clone(),
+            _ => name.to_string(),
+        }
+    }
+}
+
+/// First word of a character name ("Renaa" for "Renaa Fitzherak"), realm left out.
+pub fn first_word(name: &str) -> &str {
+    let name = name.split('-').next().unwrap_or(name);
+    name.split_whitespace().next().unwrap_or(name)
+}
+
 impl Chronicle {
     pub fn from_saved(saved: &Map<String, Value>) -> Self {
         let db = saved.get("RenatusDB").cloned().unwrap_or(Value::Null);
@@ -91,13 +116,120 @@ impl Chronicle {
         self.all().filter(move |e| str_of(e, "k") == Some(kind))
     }
 
-    /// GUID -> name of known authors (members who have the addon).
+    /// GUID -> name of known authors (members who have the addon). Events carry the name
+    /// the game shows, the first name on WoW Forever ("Renaa"); when other characters of
+    /// the guild share it (a main and an alt), each is named by its full roster name
+    /// ("Renaa Fitzherak", "Renaa Gold"), so that the gazette never mixes them up.
     pub fn members(&self) -> BTreeMap<String, String> {
-        self.all()
-            .filter_map(|e| {
+        let naming = self.naming();
+        naming
+            .authors
+            .iter()
+            .map(|(g, n)| (g.clone(), naming.pick(g, n)))
+            .collect()
+    }
+
+    /// Renames, in the events read here (never in the files), the characters whose first
+    /// name others share: authors and group mates, by GUID (see `members`). Called once
+    /// the journal is loaded; calling it again changes nothing.
+    pub fn name_members(&mut self) {
+        let naming = self.naming();
+        for e in self.events.values_mut() {
+            let Some(e) = e.as_object_mut() else { continue };
+            if let (Some(g), Some(n)) = (
+                e.get("a").and_then(Value::as_str),
+                e.get("n").and_then(Value::as_str),
+            ) {
+                let name = naming.pick(g, n);
+                e.insert("n".into(), json!(name));
+            }
+            for p in e
+                .get_mut("pt")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                let Some(p) = p.as_object_mut() else { continue };
+                if let (Some(g), Some(n)) = (
+                    p.get("g").and_then(Value::as_str),
+                    p.get("n").and_then(Value::as_str),
+                ) {
+                    let name = naming.pick(g, n);
+                    p.insert("n".into(), json!(name));
+                }
+            }
+        }
+    }
+
+    fn naming(&self) -> Naming {
+        let mut authors: BTreeMap<String, String> = BTreeMap::new();
+        let mut mates: BTreeMap<String, String> = BTreeMap::new();
+        for e in self.all() {
+            if let Some(a) = str_of(e, "a") {
+                authors.insert(a.to_string(), str_of(e, "n").unwrap_or("?").to_string());
+            }
+            for p in e.get("pt").and_then(Value::as_array).into_iter().flatten() {
+                if let (Some(g), Some(n)) = (str_of(p, "g"), str_of(p, "n")) {
+                    mates.insert(g.to_string(), n.to_string());
+                }
+            }
+        }
+        let roster = self.roster_names();
+        // Characters behind each first name, by GUID: authors, group mates, roster.
+        let mut behind: HashMap<String, BTreeSet<&str>> = HashMap::new();
+        for (g, n) in authors.iter().chain(&mates).chain(&roster) {
+            behind
+                .entry(first_word(n).to_lowercase())
+                .or_default()
+                .insert(g);
+        }
+        let shared = behind
+            .into_iter()
+            .filter(|(_, g)| g.len() > 1)
+            .map(|(f, _)| f)
+            .collect();
+        Naming {
+            authors,
+            roster,
+            shared,
+        }
+    }
+
+    /// A member's name (as in `members`, given as `members`) for a name recorded in game
+    /// (a group mate, an emote's target, a victim): the member it names, or the name itself
+    /// when it names no member. None when it is a first name several characters of the
+    /// guild share: who it is cannot be told.
+    pub fn member_named(&self, members: &BTreeMap<String, String>, raw: &str) -> Option<String> {
+        let raw = raw.split('-').next().unwrap_or(raw).trim();
+        if let Some(n) = members.values().find(|n| n.eq_ignore_ascii_case(raw)) {
+            return Some(n.clone());
+        }
+        let roster = self.roster_names();
+        let mut same: BTreeMap<&str, &str> = BTreeMap::new();
+        for (g, n) in roster.iter().chain(members.iter()) {
+            if n.eq_ignore_ascii_case(raw) || first_word(n).eq_ignore_ascii_case(raw) {
+                same.insert(g, members.get(g).unwrap_or(n));
+            }
+        }
+        match same.len() {
+            0 => Some(raw.to_string()),
+            1 => same.values().next().map(|n| n.to_string()),
+            _ => None,
+        }
+    }
+
+    /// GUID -> full name in the guild roster the addon last saw (`monitor.roster`).
+    pub fn roster_names(&self) -> BTreeMap<String, String> {
+        self.monitor
+            .get("roster")
+            .and_then(|r| r.get("members"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|m| {
                 Some((
-                    str_of(e, "a")?.to_string(),
-                    str_of(e, "n").unwrap_or("?").to_string(),
+                    str_of(m, "guid")?.to_string(),
+                    str_of(m, "name")?.to_string(),
                 ))
             })
             .collect()
@@ -322,7 +454,10 @@ pub fn propose(analysis: &Analysis, ch: &Chronicle) -> (Vec<Value>, Vec<String>)
             continue;
         }
         let mt = num_of(m, "t") as i64;
-        let victim = str_of(m, "n").unwrap_or(&d.name).to_string();
+        let victim = members
+            .get(&d.guid)
+            .cloned()
+            .unwrap_or_else(|| str_of(m, "n").unwrap_or(&d.name).to_string());
         let killer = d.killer.clone().or_else(|| d.source.clone());
         let mut p = Map::new();
         p.insert("victim".into(), json!(victim));

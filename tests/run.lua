@@ -2280,6 +2280,11 @@ test("WoW Forever : prenom + nom dans la liste de guilde, prenom seul ailleurs",
     eq(ns.Store.FindInRoster({ { name = "Bob Un", first = "Bob", rank = 4 } }, "G2", "Bob").rank, 4)
     eq(ns.Store.FindInRoster({ { name = "Bob Un", first = "Bob", rank = 1, guid = "G1" } }, "G2", "Bob"), nil,
         "GUID connus : un homonyme ne compte pas")
+    -- a first name a main and an alt share names no one
+    local twins = { { name = "Renaa Fitzherak", first = "Renaa", class = "DRUID" }, { name = "Renaa Gold", first = "Renaa", class = "ROGUE" } }
+    eq(ns.Store.FindInRoster(twins, nil, "Renaa"), nil, "prenom partage : personne")
+    eq(ns.Store.FindInRoster(twins, nil, "Renaa Gold").class, "ROGUE", "nom complet")
+    eq(ns.Store.FindInRoster({ twins[1] }, nil, "Renaa").class, "DRUID", "prenom unique")
 end)
 
 test("WoW Forever : onglet Membres, prenom + nom, sans doublon", function()
@@ -4272,6 +4277,28 @@ local function editionItems()
             { pg = 1, r = 1, w = 4, b = { { t = "portrait", a = "@1" }, { t = "quote", a = "b" }, { t = "teaser", a = "a" } } } } } },
     }
 end
+
+test("edition : le portrait d'un prenom que deux membres partagent ne montre aucun des deux", function()
+    local ns, A = bootAdmin({ specIndex = 1, rank = 0, roster = { { name = "Testeur", rank = 0 },
+        { name = "Renaa", full = "Renaa Fitzherak", class = "DRUID", level = 60, guid = "Player-1-MAIN" },
+        { name = "Renaa", full = "Renaa Gold", class = "ROGUE", level = 6, guid = "Player-1-ALT" } } })
+    ns.Store.Roster()
+    for _, case in ipairs({ { "Renaa", nil }, { "Renaa Fitzherak", "Druide" } }) do
+        local items = editionItems()
+        items[2].p.portrait = case[1]
+        withPress(items)
+        A.Press.Preview(A.Press.Pending(function(i) return i.kind == "EDITION" end)[1])
+        local c = RenatusMainFrame.containers.gazette
+        local text = canvasText(c)
+        assert(not text:find("Voleur"), case[1] .. " : jamais le voleur de niveau 6")
+        if case[2] then
+            assert(text:find("Renaa Fitzherak") and text:find("Druide de niveau 60"), text)
+        else
+            assert(not text:find("Druide") and not text:find("Renaa Gold"), text)
+        end
+        c.endPreview:Click()
+    end
+end)
 
 test("edition : publier la mise en page publie ses articles ; ordre editorial ; apercu", function()
     local ns, A = bootAdmin(OFFICER)

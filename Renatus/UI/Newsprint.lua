@@ -695,10 +695,23 @@ local function portraitOf(ctx, b)
     if not name and a then name = a.portrait end
     if type(name) ~= "string" or name == "" then return nil end
     local who = { name = name }
-    local m = ns.Store.FindInRoster(ctx.ds.roster or {}, nil, name)
-    if m then who.name, who.class, who.level = m.name or name, m.class, m.level end
+    local roster = ctx.ds.roster or {}
+    local m = ns.Store.FindInRoster(roster, nil, name)
+    if m then
+        who.name, who.class, who.level = m.name or name, m.class, m.level
+    else
+        -- A first name several members share: who it is cannot be told, so no class or level.
+        local first, n = name:lower(), 0
+        for _, r in ipairs(roster) do if r.first and r.first:lower() == first then n = n + 1 end end
+        if n > 1 then
+            who.caption = b.caption or (a and a.title) or nil
+            return who
+        end
+    end
     for _, ev in ipairs(ctx.ds.events or {}) do
-        if ev.n == name or (m and ev.n == m.first) then
+        local mine = (m and m.guid and ev.a == m.guid)
+            or ((not m or not m.guid) and (ev.n == name or (m and ev.n == m.first)))
+        if mine then
             who.class = who.class or ev.c
             if ev.k == "LEVEL_UP" and ev.p and not who.level then who.level = ev.p.lvl end
             if who.class and who.level then break end

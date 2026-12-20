@@ -1125,10 +1125,6 @@ const CLASS_RGB: [(&str, (u8, u8, u8)); 9] = [
     ("PALADIN", (245, 140, 186)),
 ];
 
-fn first_name(n: &str) -> &str {
-    n.split('-').next().unwrap_or(n)
-}
-
 fn portrait_of(ctx: &Ctx, b: &Value) -> Option<Who> {
     let art = ctx.article(b).map(|i| &ctx.ed.articles[i]);
     let name = str_of(b, "name")
@@ -1143,25 +1139,46 @@ fn portrait_of(ctx: &Ctx, b: &Value) -> Option<Who> {
             .map(str::to_string)
             .or_else(|| art.map(|a| a.title.clone())),
     };
-    let roster = ctx
+    let roster: Vec<&Value> = ctx
         .ch
         .monitor
         .get("roster")
         .and_then(|r| r.get("members"))
-        .and_then(Value::as_array);
-    if let Some(m) = roster.into_iter().flatten().find(|m| {
-        str_of(m, "name").is_some_and(|n| {
-            n.eq_ignore_ascii_case(&name) || first_name(n).eq_ignore_ascii_case(&name)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .collect();
+    // The full name, or a first name only one member has: a first name several members
+    // share (a main and an alt) names no one, the medallion stays without class or level.
+    let first = crate::chronicle::first_word(&name);
+    let same_first: Vec<&Value> = roster
+        .iter()
+        .filter(|m| {
+            str_of(m, "name")
+                .is_some_and(|n| crate::chronicle::first_word(n).eq_ignore_ascii_case(first))
         })
-    }) {
-        who.name = first_name(str_of(m, "name").unwrap_or(&name)).to_string();
+        .copied()
+        .collect();
+    let member = roster
+        .iter()
+        .find(|m| str_of(m, "name").is_some_and(|n| n.eq_ignore_ascii_case(&name)))
+        .copied()
+        .or_else(|| (same_first.len() == 1).then(|| same_first[0]));
+    if let Some(m) = member {
+        who.name = str_of(m, "name").unwrap_or(&name).to_string();
         who.class = str_of(m, "class").map(str::to_string);
         who.level = m.get("level").and_then(Value::as_i64);
+    } else if same_first.len() > 1 {
+        return Some(who);
     }
+    let guid = member.and_then(|m| str_of(m, "guid"));
     let mut evs: Vec<&Value> = ctx
         .ch
         .all()
-        .filter(|e| str_of(e, "n").is_some_and(|n| n.eq_ignore_ascii_case(&name)))
+        .filter(|e| match guid {
+            Some(g) => str_of(e, "a") == Some(g),
+            None => str_of(e, "n").is_some_and(|n| n.eq_ignore_ascii_case(&name)),
+        })
         .collect();
     evs.sort_by(|a, b| num_of(b, "t").total_cmp(&num_of(a, "t")));
     for e in evs {
@@ -2318,6 +2335,47 @@ mod tests {
         json!({"id": id, "k": "ARTICLE", "t": t, "n": "Alice", "vis": "G",
                "p": {"title": format!("Titre {id}"), "body": format!("{body}\n## Intertitre\nFin."),
                      "edition": edition, "key": id, "order": order, "ia": true, "format": "Enquête"}})
+    }
+
+    #[test]
+    fn a_portrait_never_picks_one_of_two_members_sharing_a_first_name() {
+        let mut ch = chronicle(vec![
+            article("a1", 1000.0, "E", 1, 5),
+            json!({"id": "M:1", "a": "M", "n": "Renaa", "c": "DRUID", "k": "LEVEL_UP", "t": 10.0, "p": {"lvl": 60}}),
+            json!({"id": "G:1", "a": "G", "n": "Renaa", "c": "ROGUE", "k": "LEVEL_UP", "t": 20.0, "p": {"lvl": 6}}),
+        ]);
+        ch.monitor = json!({"roster": {"members": [
+            {"name": "Renaa Fitzherak", "guid": "M", "class": "DRUID", "level": 60},
+            {"name": "Renaa Gold", "guid": "G", "class": "ROGUE", "level": 6},
+            {"name": "Baz Demiportion", "guid": "B", "class": "MAGE", "level": 60},
+        ]}});
+        let list = editions(&ch);
+        let ctx = Ctx {
+            ed: &list[0],
+            ch: &ch,
+            guild: None,
+            placed: HashSet::new(),
+            jumps: Vec::new(),
+            jump_page: BTreeMap::new(),
+            story_page: BTreeMap::new(),
+            page: 1,
+        };
+        let who = |name: &str| portrait_of(&ctx, &json!({"name": name})).unwrap();
+        let shared = who("Renaa");
+        assert_eq!(
+            (shared.name.as_str(), shared.class, shared.level),
+            ("Renaa", None, None)
+        );
+        let main = who("Renaa Fitzherak");
+        assert_eq!(
+            (main.class.as_deref(), main.level),
+            (Some("DRUID"), Some(60))
+        );
+        let baz = who("Baz");
+        assert_eq!(
+            (baz.name.as_str(), baz.class.as_deref()),
+            ("Baz Demiportion", Some("MAGE"))
+        );
     }
 
     #[test]
