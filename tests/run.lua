@@ -4482,6 +4482,98 @@ test("icone de la gazette : nouvel article, boosters, pastilles du menu", functi
     eq(w:IsShown(), false, "masquable")
 end)
 
+-- Counts the dataset rebuilds (the cost behind the freezes of 21/12/2026).
+local function countBuilds(ns)
+    local n, real = { 0 }, ns.Store.Dataset
+    ns.Store.Dataset = function(...) n[1] = n[1] + 1; return real(...) end
+    return n
+end
+
+local function fromBob(ns, s, kind, p)
+    local ev = { v = 1, id = "Player-1-BOB:" .. s, a = "Player-1-BOB", n = "Bob", s = s, t = GetServerTime(), k = kind,
+        g = ns.Context.GuildKey(), vis = "G", prov = "OBS", p = p or {} }
+    ns.Store.Insert(ev)
+    return ev
+end
+
+test("pastilles : l'evenement d'un autre membre ne recalcule que s'il change une pastille", function()
+    local ns = boot({ specIndex = 1 })
+    Stub.advance(5)
+    local builds = countBuilds(ns)
+    -- a sync: deaths and quests of another member, one every 2 s
+    for s = 1, 10 do fromBob(ns, s, s % 2 == 0 and "DEATH" or "QUEST_DONE", { zone = "x" }); Stub.advance(2) end
+    Stub.advance(10)
+    eq(builds[1], 0, "aucun recalcul pour les faits des autres")
+    -- an article: the gazette pip, quickly
+    fromBob(ns, 11, "ARTICLE", { title = "Scoop", body = "x" })
+    Stub.advance(3)
+    eq(RenatusGazetteWidget.gazette:IsShown(), true, "pastille gazette")
+    eq(builds[1], 1, "un seul recalcul")
+end)
+
+test("pastilles : ses propres evenements attendent 30 s et la fin du combat", function()
+    local ns, S = boot({ specIndex = 1 })
+    Stub.advance(5)
+    local builds = countBuilds(ns)
+    ns.Store.Add("ANECDOTE", { title = "x" }, { vis = "G", prov = "MAN" })
+    Stub.advance(10)
+    ns.Store.Add("ANECDOTE", { title = "y" }, { vis = "G", prov = "MAN" })
+    Stub.advance(10)
+    eq(builds[1], 0, "pas avant 30 s")
+    S.inCombat = true
+    Stub.advance(15)
+    eq(builds[1], 0, "pas en combat")
+    S.inCombat = false
+    Stub.advance(6)
+    eq(builds[1], 1, "apres le combat, une fois")
+    Stub.advance(60)
+    eq(builds[1], 1, "rien de plus")
+end)
+
+test("pastilles : un fait sans effet sur elles les recalcule au plus tard 5 min apres", function()
+    local ns = boot({ specIndex = 1 })
+    local builds = countBuilds(ns)
+    fromBob(ns, 1, "DEATH", { zone = "x" })
+    Stub.advance(ns.UI.Notifier.FALLBACK + 1)
+    eq(builds[1], 1, "rattrapage")
+    Stub.advance(ns.UI.Notifier.FALLBACK + 1)
+    eq(builds[1], 1, "rien de nouveau : rien")
+end)
+
+test("fenetre ouverte : rafraichie au plus toutes les 5 s pendant une synchro", function()
+    local ns = boot({ specIndex = 1 })
+    ns.UI.Open("journal")
+    local builds = countBuilds(ns)
+    fromBob(ns, 1, "DEATH", { zone = "x" })
+    Stub.advance(2)
+    fromBob(ns, 2, "DEATH", { zone = "x" })
+    Stub.advance(2)
+    eq(builds[1], 0, "pas encore")
+    Stub.advance(2)
+    assert(builds[1] >= 1, "rafraichie")
+end)
+
+test("donnees : un seul calcul par image, refait des qu'un evenement change", function()
+    local ns = boot({ specIndex = 1 })
+    local a = ns.Store.Dataset()
+    eq(ns.Store.Dataset(), a, "meme image : reutilisees")
+    ns.Store.Add("ANECDOTE", { title = "x" }, { vis = "G", prov = "MAN" })
+    local b = ns.Store.Dataset()
+    assert(b ~= a, "nouvel evenement : recalculees")
+    eq(#b.events, #a.events + 1)
+    Stub.advance(0.1)
+    assert(ns.Store.Dataset() ~= b, "image suivante : recalculees")
+    local c = ns.Store.Dataset()
+    ns.Store.InvalidateDataset()
+    assert(ns.Store.Dataset() ~= c, "invalidation explicite")
+    -- opening a tab: the header, the tab and the pips share one real build
+    local real, articles = 0, ns.Views.Articles
+    ns.Views.Articles = function(...) real = real + 1; return articles(...) end
+    Stub.advance(0.1)
+    ns.UI.Open("album")
+    eq(real, 1, "un seul calcul a l'ouverture")
+end)
+
 test("royaume vide renvoye par le jeu : cle de guilde inchangee, anciennes cles sans royaume acceptees", function()
     local ns, S = boot(OFFICER)
     eq(ns.Context.GuildKey(), "Les Testeurs-Forever")

@@ -691,6 +691,7 @@ function A.TestShiny(off)
         R.Print("brillantes de test (sur ce client seulement) : %s. « /radmin brillantes off » pour les retirer.",
             table.concat(names, ", "))
     end
+    R.Store.InvalidateDataset()   -- test copies are read by Store.Dataset
     R.UI.Open("album")
     local album = R.UI.GetWindow().containers.album
     if album and album.Refresh then album:Refresh() end

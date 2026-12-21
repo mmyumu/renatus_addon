@@ -387,11 +387,20 @@ end
 -- Events removed behind the store's back (Compact.Purge): the sorted list is rebuilt.
 function Store.Forget() cache = nil end
 
--- Active dataset, same shape in demo and real mode.
+-- The last real dataset, reused within the same frame (GetTime does not move during a
+-- frame) as long as no event changed (the sorted list is then a new table). Opening or
+-- refreshing a tab built it 3 to 5 times (header, tab, pips): 150 to 390 ms in game with
+-- 11 600 events (21/12/2026). Store.InvalidateDataset: something else it reads changed.
+local dsMemo, dsAt, dsFrom
+function Store.InvalidateDataset() dsMemo = nil end
+
+-- Active dataset, same shape in demo and real mode. Callers must not modify it.
 function Store.Dataset()
     if ns.char.ui.demo then return ns.Demo:Get() end
-    local guid = Context.Me()
     local events = realEvents()
+    local at = GetTime and GetTime()
+    if dsMemo and at and dsAt == at and dsFrom == events then return dsMemo end
+    local guid = Context.Me()
     local ds = {
         isDemo = false,
         me = guid,
@@ -428,6 +437,7 @@ function Store.Dataset()
     ds.boostersOpened = opened
     ds.boosters = math.max(0, ns.Album.Earned(events, guid, ns.db.played[guid],
         ns.GuildConfig.BoosterRules(), ns.Compact.BoostOf(guid)) - opened)
+    dsMemo, dsAt, dsFrom = ds, at, events
     return ds
 end
 

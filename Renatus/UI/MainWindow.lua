@@ -257,10 +257,14 @@ function UI.Toggle()
     if f:IsShown() then f:Hide() else UI.Open() end
 end
 
--- New events refresh the window if it is open (at most once per second).
+-- New events refresh the window if it is open, at most every UI.REFRESH_EVERY seconds.
+-- A refresh rebuilds the dataset and the tab: 130 to 390 ms in game with 11 600 events
+-- (21/12/2026); once per second during a sync, the game froze all along. The player's own
+-- actions (opening a booster, a trade, a tab) still refresh at once.
+UI.REFRESH_EVERY = 5
 local pending = false
 ns.EventBus.Subscribe("CHRONICLE_EVENT", function()
     if pending or not window or not window:IsShown() then return end
     pending = true
-    C_Timer.After(1, function() pending = false; UI.Refresh() end)
+    C_Timer.After(UI.REFRESH_EVERY, function() pending = false; UI.Refresh() end)
 end)

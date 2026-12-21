@@ -198,8 +198,13 @@ local function build()
     return b
 end
 
+-- Pips to recompute (see N:Schedule): due time of the pending recomputation, and whether
+-- an event arrived since the last one.
+local dueAt, stale = nil, false
+
 -- Recomputes the notices and updates the icon and the navigation pips.
 function N:Refresh(ds)
+    dueAt, stale = nil, false
     ds = ds or ns.Store.Dataset()
     local n = N.Notices(ds)
     N.last = n
@@ -216,12 +221,54 @@ function N:Refresh(ds)
     b.glow:SetShown(gazettePip ~= nil or boosterPip ~= nil)
 end
 
--- Many events can arrive at once (sync): one recomputation every 2 seconds at most.
-local pending = false
-function N:Schedule()
-    if pending then return end
-    pending = true
-    C_Timer.After(2, function() pending = false; N:Refresh() end)
+-- When the pips are recomputed. A recomputation rebuilds the whole dataset (every event of
+-- the journal): ~50 ms in game with 11 600 events (21/12/2026). It used to run 2 s after
+-- any new event, so a sync (an event every few seconds) froze the game every 2 s, and
+-- every kill did the same in combat: members turned the addon off.
+-- Now:
+--   * another member's event only counts if its kind can change a pip (N.PIP_KINDS):
+--     the gazette, trades, the booster rules. Their deaths, kills and quests never do;
+--   * own events (they earn boosters) wait N.OWN_DELAY seconds and the end of combat;
+--   * anything else only marks the pips stale: N.FALLBACK seconds later at most, or
+--     when the window opens (UI_TAB_SHOWN), they are recomputed.
+N.QUICK, N.OWN_DELAY, N.FALLBACK, N.COMBAT_RETRY = 2, 30, 300, 5
+N.PIP_KINDS = {
+    ARTICLE = true, EDITION = true, LETTER = true,                -- the gazette
+    TRADE_OFFER = true, TRADE_REPLY = true, BOOSTER_OPEN = true,  -- trades
+    GUILD_CONFIG = true, CARD_SET = true, BILAN = true,           -- booster rules, catalogue
+    TOMBSTONE = true,                                             -- a deletion
+}
+
+local function clock() return (GetTime and GetTime()) or time() end
+local function inCombat() return ns.Try(InCombatLockdown) and true or false end
+
+local function fire()
+    if not dueAt or clock() < dueAt - 0.01 then return end
+    if inCombat() then
+        C_Timer.After(N.COMBAT_RETRY, fire)
+        return
+    end
+    dueAt = nil
+    N:Refresh()
+end
+
+-- Recompute in `delay` seconds (N.QUICK by default), or sooner if already due sooner.
+function N:Schedule(delay)
+    delay = delay or N.QUICK
+    stale = true
+    local at = clock() + delay
+    if dueAt and dueAt <= at then return end
+    dueAt = at
+    C_Timer.After(delay, fire)
+end
+
+-- Is this new event a reason to recompute the pips? (`me`: the player's guid)
+function N.Concerns(ev, me)
+    if type(ev) ~= "table" then return nil end
+    if ev.a ~= nil and ev.a == me then return "own" end
+    if ev.k == "RENUMBER" then return "own" end   -- own pending events got their numbers
+    if N.PIP_KINDS[ev.k] then return "pip" end
+    return nil
 end
 
 function N:Update() self:Refresh() end
@@ -229,9 +276,19 @@ function N:Update() self:Refresh() end
 function N:OnLogin()
     self.button = build()
     self:Refresh()
+    local function fallback()
+        if stale and not dueAt and not inCombat() then N:Refresh() end
+        C_Timer.After(N.FALLBACK, fallback)
+    end
+    C_Timer.After(N.FALLBACK, fallback)
 end
 
-ns.EventBus.Subscribe("CHRONICLE_EVENT", function() N:Schedule() end)
+ns.EventBus.Subscribe("CHRONICLE_EVENT", function(ev)
+    local why = N.Concerns(ev, ns.Context.Me())
+    if why == "pip" then N:Schedule()
+    elseif why == "own" then N:Schedule(N.OWN_DELAY)
+    else stale = true end
+end)
 ns.EventBus.Subscribe("UI_TAB_SHOWN", function(key)
     local ds = ns.Store.Dataset()
     if key == "gazette" then N.MarkGazetteRead(ds) end
