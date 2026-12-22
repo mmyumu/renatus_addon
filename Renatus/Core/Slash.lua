@@ -148,6 +148,8 @@ SlashCmdList.RENATUS = function(msg)
         syncCommand(rest)
     elseif cmd == "alarme" or cmd == "alarm" then
         alarmCommand(rest)
+    elseif cmd == "perf" then
+        if rest == "zero" then ns.Perf.Reset(); ns.Print("mesures remises à zéro") else ns.Perf.Print() end
     elseif cmd == "demo" then
         ns.char.ui.demo = not ns.char.ui.demo
         ns.Print("mode démo %s", onOff(ns.char.ui.demo))
@@ -160,6 +162,7 @@ SlashCmdList.RENATUS = function(msg)
         ns.Print("/renatus options : réglages (aussi dans Échap > Options > AddOns > Renatus)")
         ns.Print("/renatus voice ... : réglages de Renacoach (aussi /renacoach)")
         ns.Print("/renatus sync [now | trace on|off|clear] : état de la synchro, diagnostic")
+        ns.Print("/renatus perf [zero] : ce que l'addon coûte au jeu (si ça saccade)")
         ns.Print("/renatus alarme [on|off | son on|off | test | essai] : alarme guilde rivale")
     elseif cmd == "" then
         ns.UI.Toggle()

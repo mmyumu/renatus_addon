@@ -125,7 +125,10 @@ end
 ------------------------------------------------------------------------
 -- Real storage
 ------------------------------------------------------------------------
-local cache -- sorted list (most recent first), invalidated on every insert
+local cache -- the journal in order (see realEvents), kept up to date by Store.Insert
+local revision = 0 -- changes with every change of the journal (Store.Dataset)
+local pickedRevision = 0 -- the same for the kinds of PICKED only (sharedParts)
+local function forget() cache, revision, pickedRevision = nil, revision + 1, pickedRevision + 1 end
 local demoSeq = 0 -- ids of events added in demo mode (never saved)
 
 local function seqOf(guid)
@@ -263,7 +266,7 @@ function Store.Confirm(guid)
     end
     if #moved > 0 then
         remapAll(map)
-        cache = nil
+        forget()
         -- not the events themselves: they are not new (expeditions, notices...)
         ns.EventBus.Publish("CHRONICLE_EVENT", { k = "RENUMBER" })
     end
@@ -326,13 +329,82 @@ local function strip(ev)
     ev.del = true
 end
 
+------------------------------------------------------------------------
+-- The journal in order, most recent first. Sorting it (13 000 events) took half of the
+-- time of a dataset: it is sorted once per session, then each event goes in or out at its
+-- place. Next to the whole list, short lists in the same order, so that what only reads a
+-- few kinds or one's own events does not walk through everything:
+--   { events = all but the emptied ones, picked = those of PICKED kinds,
+--     hunt = those of HUNT kinds, mine = those of `me`, shells = emptied events (unordered, for the sync) }
+------------------------------------------------------------------------
+local PICKED = {
+    ARTICLE = true, EDITION = true, DEATH_CAUSE = true, CARD_PROFILE = true, BOOSTER_OPEN = true,
+    TRADE_OFFER = true, TRADE_REPLY = true, GUILD_CONFIG = true, RIVAL_ROSTER = true, CARD_SET = true,
+}
+-- What the Wanted Board reads (Views.Enemies, Views.Wanted).
+local HUNT = {
+    ENEMY_SEEN = true, ENEMY_NOTE = true, PVP_CLASH = true, PVP_KILL = true, WANTED = true, WANTED_CLOSE = true,
+    DEATH = true,
+}
+
+local function before(a, b)
+    if a.t ~= b.t then return a.t > b.t end
+    return a.id > b.id
+end
+
+-- Index of the first event of `list` that does not come before `ev`.
+local function place(list, ev)
+    local lo, hi = 1, #list + 1
+    while lo < hi do
+        local mid = math.floor((lo + hi) / 2)
+        if before(list[mid], ev) then lo = mid + 1 else hi = mid end
+    end
+    return lo
+end
+
+local function listsOf(ev)
+    return cache.events, PICKED[ev.k] and cache.picked or nil, ev.a == cache.me and cache.mine or nil,
+        HUNT[ev.k] and cache.hunt or nil
+end
+
+local function enlist(ev)
+    revision = revision + 1
+    if PICKED[ev.k] then pickedRevision = pickedRevision + 1 end
+    if not cache then return end
+    if ev.del then table.insert(cache.shells, ev) return end
+    local all, picked, mine, hunt = listsOf(ev)
+    table.insert(all, place(all, ev), ev)
+    if picked then table.insert(picked, place(picked, ev), ev) end
+    if mine then table.insert(mine, place(mine, ev), ev) end
+    if hunt then table.insert(hunt, place(hunt, ev), ev) end
+end
+
+-- An event about to be emptied: out of the lists, among the shells.
+local function unlist(ev)
+    revision = revision + 1
+    if PICKED[ev.k] then pickedRevision = pickedRevision + 1 end
+    if not cache then return end
+    local function out(list)
+        if not list then return true end
+        local i = place(list, ev)
+        if list[i] ~= ev then return false end
+        table.remove(list, i)
+        return true
+    end
+    local all, picked, mine, hunt = listsOf(ev)
+    if out(all) and out(picked) and out(mine) and out(hunt) then table.insert(cache.shells, ev) else forget() end
+end
+
 -- TOMBSTONE: empties the target if it belongs to the same author.
 local function applyTombstone(tomb)
     local id = tomb.refs and tomb.refs[1]
     if type(id) ~= "string" then return end
     local target = ns.db.events[id]
     if target then
-        if target.a == tomb.a then strip(target) end
+        if target.a == tomb.a then
+            if not target.del then unlist(target) end
+            strip(target)
+        end
     else
         ns.db.tombstones[id] = tomb.a   -- the event may arrive later
     end
@@ -345,7 +417,7 @@ function Store.Insert(ev)
     elseif ns.db.tombstones[ev.id] == ev.a then strip(ev); ns.db.tombstones[ev.id] = nil end
     if ev.s and ev.a == Context.Me() then Store.SeenOwn(ev.a, ev.s) end
     ns.db.events[ev.id] = ev
-    cache = nil
+    enlist(ev)
     ns.EventBus.Publish("CHRONICLE_EVENT", ev)
     return true
 end
@@ -371,44 +443,79 @@ function Store.AddManual(kind, payload, opts)
 end
 
 local function realEvents()
-    if not cache then
-        cache = {}
+    local me = Context.Me()
+    if not cache or cache.me ~= me then
+        cache = { me = me, events = {}, picked = {}, mine = {}, hunt = {}, shells = {} }
+        local all = cache.events
         for _, ev in pairs(ns.db.events) do
-            if not ev.del then table.insert(cache, ev) end
+            if ev.del then table.insert(cache.shells, ev) else all[#all + 1] = ev end
         end
-        table.sort(cache, function(a, b)
-            if a.t ~= b.t then return a.t > b.t end
-            return a.id > b.id
-        end)
+        table.sort(all, before)
+        for _, ev in ipairs(all) do
+            if PICKED[ev.k] then table.insert(cache.picked, ev) end
+            if ev.a == me then table.insert(cache.mine, ev) end
+            if HUNT[ev.k] then table.insert(cache.hunt, ev) end
+        end
     end
     return cache
 end
+-- Read-only, and only valid until the next event.
+Store.Ordered = realEvents
 
 -- Events removed behind the store's back (Compact.Purge): the sorted list is rebuilt.
-function Store.Forget() cache = nil end
+Store.Forget = forget
 
 -- The last real dataset, reused within the same frame (GetTime does not move during a
--- frame) as long as no event changed (the sorted list is then a new table). Opening or
+-- frame) as long as no event changed (`revision`). Opening or
 -- refreshing a tab built it 3 to 5 times (header, tab, pips): 150 to 390 ms in game with
 -- 11 600 events (21/12/2026). Store.InvalidateDataset: something else it reads changed.
-local dsMemo, dsAt, dsFrom
-function Store.InvalidateDataset() dsMemo = nil end
+local dsMemo, dsAt, dsRevision
+local parts -- see sharedParts
+local rosterChanged = false
+function Store.InvalidateDataset() dsMemo, rosterChanged = nil, true end
 
--- Active dataset, same shape in demo and real mode. Callers must not modify it.
-function Store.Dataset()
-    if ns.char.ui.demo then return ns.Demo:Get() end
-    local events = realEvents()
-    local at = GetTime and GetTime()
-    if dsMemo and at and dsAt == at and dsFrom == events then return dsMemo end
+-- The gazette, the card profiles and the trades only read the kinds of PICKED: kept as
+-- long as none of those changed (a quest or a kill of ours, that only earns boosters,
+-- replayed every booster and trade of the guild), and no pending offer expired.
+local function sharedParts(picked)
+    local at = (GetServerTime and GetServerTime()) or time()
+    if parts and parts.revision == pickedRevision and at <= parts.untilTime then
+        if rosterChanged then   -- the bylines, and who is an officer
+            parts.articles, parts.memo, rosterChanged = ns.Views.Articles(picked), {}, false
+        end
+        return parts
+    end
+    rosterChanged = false
+    local p = {
+        revision = pickedRevision,
+        articles = ns.Views.Articles(picked),
+        layouts = ns.Views.Layouts(picked),
+        causes = ns.Views.DeathCauses(picked),
+        profiles = ns.Views.Profiles(picked),
+        trades = ns.Trade.Replay(picked, at),
+        untilTime = math.huge,
+        memo = {},   -- the card catalogue (Core/Album.lua)
+    }
+    for _, o in ipairs(p.trades.list) do
+        if o.status == "pending" then p.untilTime = math.min(p.untilTime, o.t + ns.Trade.TTL) end
+    end
+    parts = p
+    return p
+end
+
+local function buildDataset(lists)
+    local events, shared = lists.events, sharedParts(lists.picked)
     local guid = Context.Me()
     local ds = {
         isDemo = false,
         me = guid,
         guildKey = Context.GuildKey(),
         events = events,
-        articles = ns.Views.Articles(events),
-        layouts = ns.Views.Layouts(events),
-        causes = ns.Views.DeathCauses(events),
+        hunt = lists.hunt,
+        memo = shared.memo,
+        articles = shared.articles,
+        layouts = shared.layouts,
+        causes = shared.causes,
         collection = nil,   -- filled below from BOOSTER_OPEN events
         boosters = 0,
         founders = {},
@@ -422,22 +529,32 @@ function Store.Dataset()
     local rivalRoster = ns.GuildConfig.Roster()
     ds.rivalRoster = rivalRoster and rivalRoster.p or nil
     -- Card profiles: portraits, and members who asked not to be in the others' album.
-    ds.profiles = ns.Views.Profiles(events)
+    ds.profiles = shared.profiles
     ds.optOut = {}
     for author, p in pairs(ds.profiles) do
         if p.optOut and author ~= guid then ds.optOut[author] = true end
     end
-    local opened, collection = ns.Album.Opened(events, guid)
-    ds.trades = ns.Trade.Replay(events)
+    local opened, collection = ns.Album.Opened(lists.mine, guid)
+    ds.trades = shared.trades
     ds.collection = ns.Trade.Apply(collection, ds.trades, guid)
     -- Test copies (/radmin brillantes): this client only, never shared nor tradable.
     for id, n in pairs(ns.db.testCards and ns.db.testCards[guid] or {}) do
         ds.collection[id] = (ds.collection[id] or 0) + n
     end
     ds.boostersOpened = opened
-    ds.boosters = math.max(0, ns.Album.Earned(events, guid, ns.db.played[guid],
+    ds.boosters = math.max(0, ns.Album.Earned(lists.mine, guid, ns.db.played[guid],
         ns.GuildConfig.BoosterRules(), ns.Compact.BoostOf(guid)) - opened)
-    dsMemo, dsAt, dsFrom = ds, at, events
+    return ds
+end
+
+-- Active dataset, same shape in demo and real mode. Callers must not modify it; its
+-- `events` is the journal's own list, that later events join.
+function Store.Dataset()
+    if ns.char.ui.demo then return ns.Demo:Get() end
+    local at = GetTime and GetTime()
+    if dsMemo and at and dsAt == at and dsRevision == revision then return dsMemo end
+    local ds = ns.Perf.Run("données", buildDataset, ns.Perf.Run("journal trié", realEvents))
+    dsMemo, dsAt, dsRevision = ds, at, revision
     return ds
 end
 
@@ -462,7 +579,7 @@ local function retract(ev)
     if ev.vis ~= "G" or ev.pend then
         -- Private or pending: never left this client, simply removed.
         ns.db.events[ev.id] = nil
-        cache = nil
+        forget()
         ns.EventBus.Publish("CHRONICLE_EVENT", ev)
         return true
     end
@@ -530,7 +647,7 @@ function Store.RetractOwn(kinds)
             Store.Insert(Store.Build("TOMBSTONE", {}, { vis = "G", prov = "MAN", refs = { id }, noExp = true, loc = {} }))
         end
     end
-    cache = nil
+    forget()
     if #ids > 0 then ns.EventBus.Publish("CHRONICLE_EVENT", { k = "TOMBSTONE" }) end
     return #ids
 end
@@ -574,6 +691,7 @@ function Store.Share(id)
     if not Store.CanShare(ev) then return nil end
     local copy = copyAs(ev, true)
     ns.db.events[id] = nil
+    forget()
     remap(id, copy.id)
     Store.Insert(copy)
     return copy
@@ -588,6 +706,7 @@ function Store.MakePrivate(id)
     if ev.pend then
         -- never left this client: nobody to tell
         ns.db.events[id] = nil
+        forget()
         Store.Insert(copy)
         return copy
     end
@@ -622,7 +741,11 @@ function Store.RequestRoster()
     elseif GuildRoster then try(GuildRoster) end
 end
 
+-- Reused within a frame: every officer check reads it. Callers must not modify it.
+local rosterMemo, rosterAt
 function Store.Roster()
+    local at = GetTime and GetTime()
+    if rosterMemo and at and rosterAt == at then return rosterMemo end
     local roster = {}
     local n = try(GetNumGuildMembers)
     if not n or n == 0 then
@@ -638,6 +761,7 @@ function Store.Roster()
         end
     end
     Store.SnapshotRoster(roster)
+    rosterMemo, rosterAt = roster, at
     return roster
 end
 
@@ -657,7 +781,7 @@ end
 -- Name to display for an event author: the roster's full name on WoW Forever
 -- ("Dakey Dak" for "Dakey"), the recorded name otherwise. Cached until the roster changes.
 local nameCache
-function Store.InvalidateNames() nameCache = nil end
+function Store.InvalidateNames() nameCache, rosterMemo = nil, nil end
 function Store.DisplayName(guid, name)
     if not nameCache then
         local roster = Store.Roster()

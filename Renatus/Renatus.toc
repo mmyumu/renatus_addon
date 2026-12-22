@@ -2,12 +2,13 @@
 ## Title: Renatus
 ## Notes: Memoire vivante de la guilde : journal, tableau de chasse, gazette, album et (en option) les repliques de Renacoach.
 ## Author: Dakey
-## Version: 1.0.34
+## Version: 1.0.35
 ## IconTexture: Interface\Icons\INV_Misc_Book_09
 ## SavedVariables: RenatusDB
 ## SavedVariablesPerCharacter: RenatusCharDB
 
 Core\Init.lua
+Core\Perf.lua
 Core\EventBus.lua
 Core\Settings.lua
 Core\Types.lua

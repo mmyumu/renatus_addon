@@ -1318,9 +1318,15 @@ local function build(c)
             return card.series == self.series
         end
         -- copies of a card, normal and shiny together; shiny ones apart
+        local count, shinyCount = {}, {}   -- asked for at every comparison of the sort
         local function copies(card)
-            local normal, shiny = Album.Copies(collection, card.id)
-            return normal + shiny, shiny
+            local n = count[card]
+            if not n then
+                local normal, shiny = Album.Copies(collection, card.id)
+                n = normal + shiny
+                count[card], shinyCount[card] = n, shiny
+            end
+            return n, shinyCount[card]
         end
         local owned, total, doubles, shinies = 0, 0, 0, 0
         for _, card in ipairs(self.catalogue or {}) do

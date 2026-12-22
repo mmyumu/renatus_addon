@@ -266,5 +266,11 @@ local pending = false
 ns.EventBus.Subscribe("CHRONICLE_EVENT", function()
     if pending or not window or not window:IsShown() then return end
     pending = true
-    C_Timer.After(UI.REFRESH_EVERY, function() pending = false; UI.Refresh() end)
+    local function refresh()
+        -- not in the middle of a fight: once it is over
+        if window:IsShown() and ns.Try(InCombatLockdown) then return C_Timer.After(UI.REFRESH_EVERY, refresh) end
+        pending = false
+        ns.Perf.Run("fenêtre", UI.Refresh)
+    end
+    C_Timer.After(UI.REFRESH_EVERY, refresh)
 end)

@@ -4586,22 +4586,119 @@ test("fenetre ouverte : rafraichie au plus toutes les 5 s pendant une synchro", 
     assert(builds[1] >= 1, "rafraichie")
 end)
 
+test("fenetre ouverte : pas de rafraichissement en combat, rattrape a la fin", function()
+    local ns, S = boot({ specIndex = 1 })
+    ns.UI.Open("journal")
+    local builds = countBuilds(ns)
+    S.inCombat = true
+    fromBob(ns, 1, "DEATH", { zone = "x" })
+    Stub.advance(20)
+    eq(builds[1], 0, "en combat")
+    S.inCombat = false
+    Stub.advance(6)
+    assert(builds[1] >= 1, "apres le combat")
+end)
+
+test("journal trie et vecteur tenus a jour : identiques a un recalcul complet", function()
+    local ns = boot({ specIndex = 1 })
+    local function lists()
+        local l = ns.Store.Ordered()
+        local function ids(list)
+            local out = {}
+            for i, ev in ipairs(list) do out[i] = ev.id end
+            return out
+        end
+        local shells = ids(l.shells)
+        table.sort(shells)
+        return table.concat({ table.concat(ids(l.events), " "), table.concat(ids(l.picked), " "),
+            table.concat(ids(l.mine), " "), table.concat(ids(l.hunt), " "), table.concat(shells, " ") }, "|")
+    end
+    local function vector()
+        local out = {}
+        for a, i in pairs(ns.Sync.Vector()) do out[#out + 1] = a .. ":" .. i.max .. "/" .. i.top end
+        table.sort(out)
+        return table.concat(out, " ")
+    end
+    local function check(what)
+        local l, v = lists(), vector()
+        ns.Store.Forget(); ns.Sync.Invalidate()
+        eq(l, lists(), "listes : " .. what)
+        eq(v, vector(), "vecteur : " .. what)
+    end
+    check("depart")
+    local t, kinds = GetServerTime(), { "DEATH", "ARTICLE", "BOOSTER_OPEN", "QUEST_DONE" }
+    -- out of order, with gaps, some at the same second
+    for i, s in ipairs({ 3, 1, 9, 2, 7, 4, 12, 5, 6, 10 }) do
+        for _, a in ipairs({ "Player-1-BOB", "Player-1-EVE" }) do
+            ns.Store.Insert({ v = 1, id = a .. ":" .. s, a = a, n = "Bob", s = s, t = t - (s * 7) % 5 * 60, k = kinds[i % 4 + 1],
+                g = ns.Context.GuildKey(), vis = "G", prov = "OBS", p = { cards = {} } })
+            vector(); lists()
+        end
+    end
+    eq(ns.Sync.Vector()["Player-1-BOB"].max, 7)
+    eq(ns.Sync.Vector()["Player-1-BOB"].top, 12)
+    check("evenements recus en desordre")
+    ns.Store.Insert({ v = 1, id = "Player-1-BOB:8", a = "Player-1-BOB", n = "Bob", s = 8, t = t, k = "TOMBSTONE",
+        g = ns.Context.GuildKey(), vis = "G", refs = { "Player-1-BOB:9" }, p = {} })
+    eq(#ns.Store.Ordered().shells, 1)
+    eq(ns.Sync.Vector()["Player-1-BOB"].max, 10, "le trou comble, la suite compte")
+    check("suppression")
+    local own = ns.Store.Add("ANECDOTE", { title = "x" }, { vis = "G", prov = "MAN" })
+    vector(); lists()
+    check("evenement a soi")
+    local private = ns.Store.MakePrivate(own.id)
+    check("rendu prive")
+    ns.Store.Share(private.id)
+    check("partage")
+end)
+
+test("un evenement recu ne fait pas reparcourir le journal", function()
+    local ns = boot({ specIndex = 1 })
+    ns.Sync.Vector(); ns.Store.Dataset()
+    ns.Perf.Reset()
+    local clockMs = 0
+    debugprofilestop = function() clockMs = clockMs + 1; return clockMs end
+    for s = 1, 5 do fromBob(ns, s, "DEATH", { zone = "x" }) end
+    ns.Sync.Vector()
+    debugprofilestop = nil
+    for _, s in ipairs(ns.Perf.Top()) do assert(s.name ~= "vecteur", "vecteur recompte") end
+end)
+
+test("/renatus perf : les traitements les plus longs, puis remise a zero", function()
+    local ns, S = boot({ specIndex = 1 })
+    local ms = 0
+    debugprofilestop = function() return ms end
+    eq(select("#", ns.Perf.Run("essai", function(a) ms = ms + 25; return a, nil end, 1)), 2, "valeurs rendues")
+    C_AddOnProfiler = { IsEnabled = function() return true end, GetAddOnMetric = function(_, m) return m end }
+    Enum = { AddOnProfilerMetric = { PeakTime = 340, CountTimeOver50Ms = 254 } }
+    SlashCmdList.RENATUS("perf")
+    C_AddOnProfiler, Enum = nil, nil
+    local text = table.concat(S.printed, "\n")
+    assert(text:find("essai : max 25.0 ms", 1, true), text)
+    assert(text:find("pic 340 ms", 1, true) and text:find("50 ms : 254", 1, true), text)
+    SlashCmdList.RENATUS("perf zero")
+    eq(#ns.Perf.Top(), 0)
+    SlashCmdList.RENATUS("perf")
+    debugprofilestop = nil
+end)
+
 test("donnees : un seul calcul par image, refait des qu'un evenement change", function()
     local ns = boot({ specIndex = 1 })
     local a = ns.Store.Dataset()
+    local held = #a.events   -- the list itself is kept and completed in place
     eq(ns.Store.Dataset(), a, "meme image : reutilisees")
     ns.Store.Add("ANECDOTE", { title = "x" }, { vis = "G", prov = "MAN" })
     local b = ns.Store.Dataset()
     assert(b ~= a, "nouvel evenement : recalculees")
-    eq(#b.events, #a.events + 1)
+    eq(#b.events, held + 1)
     Stub.advance(0.1)
     assert(ns.Store.Dataset() ~= b, "image suivante : recalculees")
     local c = ns.Store.Dataset()
     ns.Store.InvalidateDataset()
     assert(ns.Store.Dataset() ~= c, "invalidation explicite")
     -- opening a tab: the header, the tab and the pips share one real build
-    local real, articles = 0, ns.Views.Articles
-    ns.Views.Articles = function(...) real = real + 1; return articles(...) end
+    local real, revise = 0, ns.Views.Revise   -- called once per build
+    ns.Views.Revise = function(...) real = real + 1; return revise(...) end
     Stub.advance(0.1)
     ns.UI.Open("album")
     eq(real, 1, "un seul calcul a l'ouverture")

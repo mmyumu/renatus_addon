@@ -149,7 +149,7 @@ local function pump()
         if not Transport.CanSend() then return end
         local item = queue[1]
         if not item.parts then
-            local text = item.make()
+            local text = ns.Perf.Run("envoi", item.make)
             if text then
                 item.parts, item.index = split(text), 1
             else

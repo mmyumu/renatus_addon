@@ -454,6 +454,10 @@ Album.FromPayload = fromPayload
 local BASE = {}
 for _, c in ipairs(ns.Cards.LIST) do BASE[c.id] = c end
 
+-- Kept between datasets (ds.memo: Store.Dataset, renewed when a card set, a profile or the
+-- roster changes); a preview or a demo dataset computes its own.
+local function memoOf(ds) return not ds.preview and not ds.isDemo and ds.memo or nil end
+
 -- Cards published by officers, oldest publication first. An id keeps its first number,
 -- date and slot. A later set may correct a card (same id: its content replaces the old one)
 -- or withdraw it ({ id = ..., del = true }): it leaves the catalogue, owners keep it
@@ -461,9 +465,9 @@ for _, c in ipairs(ns.Cards.LIST) do BASE[c.id] = c end
 -- corrected the same way, by its ids (Album.BaseSet). Returns the catalogue list, the
 -- withdrawn cards ([id] = last content) and the corrections of the base set
 -- ([id] = { card = latest correction, withdrawn = true|nil }).
-function Album.Published(ds)
+local function publishedOf(ds)
     local sets = {}
-    for _, ev in ipairs(ds.events or {}) do
+    for _, ev in ipairs(memoOf(ds) and ns.Store.Ordered().picked or ds.events or {}) do
         if ev.k == "CARD_SET" and not ev.del and type(ev.p) == "table" and type(ev.p.cards) == "table"
             and ns.Views.TrustedOfficer(ds, ev) then
             table.insert(sets, ev)
@@ -513,6 +517,13 @@ function Album.Published(ds)
     return live, gone, base
 end
 
+function Album.Published(ds)
+    local memo = memoOf(ds)
+    if not memo then return publishedOf(ds) end
+    if not memo.published then memo.published = { publishedOf(ds) } end
+    return memo.published[1], memo.published[2], memo.published[3]
+end
+
 -- A base set card with a correction: its text, rarity, stats and icon change; its number,
 -- series, model and map stay.
 local function corrected(card, fix)
@@ -546,7 +557,10 @@ end
 
 -- The catalogue boosters draw from: base set + published cards (or, before the first
 -- published set, the guild cards computed locally). Members who opted out are left out.
+-- Callers must not modify it.
 function Album.Catalogue(ds)
+    local memo = memoOf(ds)
+    if memo and memo.catalogue then return memo.catalogue end
     local cards = {}
     local published, withdrawn, fixes = Album.Published(ds)
     local isPublished = #published > 0 or next(withdrawn) ~= nil
@@ -560,6 +574,8 @@ function Album.Catalogue(ds)
     for i, c in ipairs(cards) do ids[i] = c.id end
     cards.version = Album.Hash(table.concat(ids, "|"))
     cards.published = isPublished
+    -- the guild cards computed locally change with any event: not kept
+    if memo and isPublished then memo.catalogue = cards end
     return cards
 end
 
@@ -574,10 +590,26 @@ function Album.Known(ds)
     local baseLive, baseGone = Album.BaseSet(fixes)
     for _, c in ipairs(baseLive) do byId[c.id] = c end
     for id, c in pairs(baseGone) do byId[id] = c end
-    for _, c in ipairs(Album.Legacy(ds)) do byId[c.id] = byId[c.id] or c end
+    -- The guild cards computed locally replay the members and the enemies: only when an id
+    -- is not found elsewhere. Once cards are published they only describe old copies.
+    local memo, legacy = (#live > 0 or next(gone) ~= nil) and memoOf(ds) or nil, nil
+    local function old(id)
+        legacy = legacy or (memo and memo.legacy)
+        if not legacy then
+            legacy = {}
+            for _, c in ipairs(Album.Legacy(ds)) do legacy[c.id] = legacy[c.id] or c end
+            if memo then memo.legacy = legacy end
+        end
+        return legacy[id]
+    end
     return setmetatable(byId, { __index = function(t, id)
+        if type(id) ~= "string" then return nil end
         local base, shiny = Album.BaseId(id)
-        local c = shiny and rawget(t, base)
+        local c = rawget(t, base) or old(base)
+        if not shiny then
+            if c then rawset(t, id, c) end
+            return c
+        end
         if not c then return nil end
         c = Album.Shiny(c)
         rawset(t, id, c)

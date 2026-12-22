@@ -49,7 +49,7 @@ end
 local function validConfigs()
     local guildKey = ns.Context.GuildKey()
     local list = {}
-    for _, ev in pairs(ns.db.events) do
+    for _, ev in ipairs(ns.Store.Ordered().picked) do
         if ev.k == "GUILD_CONFIG" and ev.vis == "G" and not ev.del and ns.Context.SameGuild(ev.g, guildKey)
             and type(ev.p) == "table" and GuildConfig.IsOfficerRank(rankOf(ev.n, ev.a)) then
             list[#list + 1] = ev
@@ -192,12 +192,12 @@ function GuildConfig.Roster()
     rival = rival:lower()
     local guildKey = ns.Context.GuildKey()
     local best
-    for _, ev in pairs(ns.db.events) do
+    for _, ev in ipairs(ns.Store.Ordered().picked) do
         if ev.k == "RIVAL_ROSTER" and ev.vis == "G" and not ev.del and ns.Context.SameGuild(ev.g, guildKey)
             and type(ev.p) == "table" and type(ev.p.members) == "table"
             and type(ev.p.guild) == "string" and ev.p.guild:lower() == rival
-            and GuildConfig.IsOfficerRank(rankOf(ev.n, ev.a))
-            and (not best or (ev.p.at or ev.t) > (best.p.at or best.t)) then
+            and (not best or (ev.p.at or ev.t) > (best.p.at or best.t))
+            and GuildConfig.IsOfficerRank(rankOf(ev.n, ev.a)) then
             best = ev
         end
     end

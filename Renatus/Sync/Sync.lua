@@ -108,32 +108,67 @@ end
 Sync.Has = has
 
 -- { [author] = { max = highest contiguous sequence, top = highest known sequence } }
-local function computeVector()
-    if vectorCache then return vectorCache end
-    local guildKey = ns.Context.GuildKey()
-    local tops = {}
+-- Kept up to date event by event (noteEvent): counting it again after each event received
+-- walked through the whole journal, ~35 ms in game with 13 000 events (22/12/2026), a
+-- skipped frame or two for every single event of a sync.
+local vectorGuild, vectorFloors   -- guild and BILAN floors the cached vector was made with
+
+local function sameFloors(a, b)
+    if a == b then return true end
+    for author, upto in pairs(a) do if b[author] ~= upto then return false end end
+    for author in pairs(b) do if a[author] == nil then return false end end
+    return true
+end
+
+-- The whole count, from the journal.
+local function countVector(guildKey, floors)
+    local tops, held = {}, {}   -- held: has(), without building an id per number
     for _, ev in pairs(ns.db.events) do
+        if ev.s then
+            local mine = held[ev.a]
+            if not mine then mine = {}; held[ev.a] = mine end
+            mine[ev.s] = true
+        end
         if ev.vis == "G" and ev.s and ns.Context.SameGuild(ev.g, guildKey) and ev.s > (tops[ev.a] or 0) then
             tops[ev.a] = ev.s
         end
     end
-    if ns.Compact then
-        for author, upto in pairs(ns.Compact.Floors()) do
-            if upto > (tops[author] or 0) then tops[author] = upto end
-        end
+    for author, upto in pairs(floors) do
+        if upto > (tops[author] or 0) then tops[author] = upto end
     end
     local vec = {}
     for author, top in pairs(tops) do
-        local max = 0
-        while has(author, max + 1) do max = max + 1 end
+        local max, mine = 0, held[author] or {}
+        while mine[max + 1] or has(author, max + 1) do max = max + 1 end
         vec[author] = { max = max, top = math.max(top, max) }
     end
-    vectorCache = vec
     return vec
+end
+
+local function computeVector()
+    local guildKey = ns.Context.GuildKey()
+    local floors = ns.Compact and ns.Compact.Floors() or {}
+    if not (vectorCache and vectorGuild == guildKey and sameFloors(vectorFloors, floors)) then
+        vectorCache = ns.Perf.Run("vecteur", countVector, guildKey, floors)
+    end
+    vectorGuild, vectorFloors = guildKey, floors
+    return vectorCache
 end
 Sync.Vector = computeVector
 
 function Sync.Invalidate() vectorCache = nil end
+
+-- A new event in the journal: only its author's line of the vector moves.
+local function noteEvent(ev)
+    if not vectorCache then return end
+    if ev.k == "BILAN" or ev.k == "RENUMBER" then vectorCache = nil return end
+    if ev.vis ~= "G" or not ev.s or not ns.Context.SameGuild(ev.g, vectorGuild) then return end
+    if ns.db.events[ev.id] ~= ev then return end
+    local info = vectorCache[ev.a] or { max = 0, top = 0 }
+    vectorCache[ev.a] = info
+    while has(ev.a, info.max + 1) do info.max = info.max + 1 end
+    info.top = math.max(info.top, ev.s, info.max)
+end
 
 ------------------------------------------------------------------------
 -- Validation of received events
@@ -574,13 +609,21 @@ function handlers.Q(sender, msg)
     if not forMe(msg.to) or not PRIORITY_OF_CLASS[msg.c] or msg.c == "history" then return end
     local v = type(msg.v) == "table" and msg.v or {}
     local guildKey, t = ns.Context.GuildKey(), now()
-    local list = {}
-    for _, ev in pairs(ns.db.events) do
-        if ev.vis == "G" and ev.s and ns.Context.SameGuild(ev.g, guildKey)
-            and lacks(ev, v, msg.h) and Sync.ClassOf(ev, t) == msg.c
-            and afterCursor(ev, msg.cur) then
+    local function wanted(ev)
+        return ev.vis == "G" and ev.s and lacks(ev, v, msg.h) and afterCursor(ev, msg.cur)
+            and Sync.ClassOf(ev, t) == msg.c and ns.Context.SameGuild(ev.g, guildKey)
+    end
+    -- The journal is already in the order of a page: stop once it is full (one more tells
+    -- there is a next page). The emptied events are apart: added, then sorted.
+    local ordered, list = ns.Store.Ordered(), {}
+    for _, ev in ipairs(ordered.events) do
+        if wanted(ev) then
             list[#list + 1] = ev
+            if #list > Sync.PAGE then break end
         end
+    end
+    for _, ev in ipairs(ordered.shells) do
+        if wanted(ev) then list[#list + 1] = ev end
     end
     table.sort(list, newer)
     local n = math.min(#list, Sync.PAGE)
@@ -647,7 +690,6 @@ function handlers.E(sender, msg)
         Sync.received = (Sync.received or 0) + 1
         mon.received = (mon.received or 0) + 1
         mon.lastReceived = now()
-        vectorCache = nil
         countForCatchup(ev)
         requestMissing(ev.a, ev.s - 1)
     end
@@ -685,7 +727,7 @@ local function onMessage(sender, text)
     if type(msg.ve) == "string" and #msg.ve <= 24 then p.ver = msg.ve end
     peers[name] = p
     local h = handlers[msg.o]
-    if h then h(sender, msg) end
+    if h then ns.Perf.Run("synchro " .. msg.o, h, sender, msg) end
 end
 Sync.OnMessage = onMessage
 
@@ -696,7 +738,7 @@ function Sync:OnLogin()
     Transport.Init()
     Transport.SetHandler(onMessage)
     ns.EventBus.Subscribe("CHRONICLE_EVENT", function(ev)
-        vectorCache = nil
+        noteEvent(ev)
         -- New public event created here: broadcast right away (the queue waits if needed).
         local me = ns.Context.Me()
         if ev.a == me and ev.vis == "G" and not ev.rx and ev.id then sendEvent(ev.id, 0) end

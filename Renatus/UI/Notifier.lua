@@ -222,7 +222,8 @@ function N:Refresh(ds)
 end
 
 -- When the pips are recomputed. A recomputation rebuilds the whole dataset (every event of
--- the journal): ~50 ms in game with 11 600 events (21/12/2026). It used to run 2 s after
+-- the journal then, see Store.Ordered since): ~50 ms in game with 11 600 events
+-- (21/12/2026). It used to run 2 s after
 -- any new event, so a sync (an event every few seconds) froze the game every 2 s, and
 -- every kill did the same in combat: members turned the addon off.
 -- Now:
@@ -249,7 +250,7 @@ local function fire()
         return
     end
     dueAt = nil
-    N:Refresh()
+    ns.Perf.Run("pastilles", N.Refresh, N)
 end
 
 -- Recompute in `delay` seconds (N.QUICK by default), or sooner if already due sooner.

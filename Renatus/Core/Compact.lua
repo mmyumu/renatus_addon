@@ -339,7 +339,7 @@ function Compact:OnLogin()
     ns:RegisterGameEvent("GUILD_ROSTER_UPDATE", function() Compact.Invalidate() end)
     if C_Timer then
         local function tick()
-            local ok, err = pcall(Compact.Run)
+            local ok, err = pcall(ns.Perf.Run, "bilan", Compact.Run)
             if not ok then ns.Print("erreur dans le bilan : %s", tostring(err)) end
             C_Timer.After(Compact.EVERY, tick)
         end

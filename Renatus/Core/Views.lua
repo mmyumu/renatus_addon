@@ -183,9 +183,11 @@ function Views.Members(ds)
             table.insert(list, m)
         end
         table.insert(m.events, ev) -- already sorted from most recent to oldest
-        for key, n in pairs(Views.StatCounts(ev)) do
-            local stat = STAT_OF[key]
-            if stat then m.stats[stat] = m.stats[stat] + n end
+        if STAT_OF[ev.k] then   -- the other kinds count for nothing
+            for key, n in pairs(Views.StatCounts(ev)) do
+                local stat = STAT_OF[key]
+                if stat then m.stats[stat] = m.stats[stat] + n end
+            end
         end
         -- Old facts summed up (Core/Compact.lua): their counts, for whoever they belong to.
         -- A member keeps their own facts on someone else's BILAN: counted once, from them.
@@ -243,7 +245,11 @@ function Views.Shared(ds, guidA, guidB)
     if not guidA or not guidB or guidA == guidB then return nil end
     local shared = { expeditions = 0, bosses = 0 }
     local counted = {}
-    for _, item in ipairs(Views.Aggregate(ds.events)) do
+    local outings = {}
+    for _, ev in ipairs(ds.events) do
+        if ev.k == "EXPEDITION" or ev.k == "BOSS_KILL" then outings[#outings + 1] = ev end
+    end
+    for _, item in ipairs(Views.Aggregate(outings)) do
         local hasA, hasB = false, false
         for _, ev in ipairs(item.events) do
             if ev.a == guidA then hasA = true end
@@ -294,7 +300,7 @@ function Views.EnemyKeys(names)
             fulls[first][n] = true
         end
     end
-    return function(name)
+    local function find(name)
         local n = normName(name)
         if n:find(" ", 1, true) or not fulls[n] then return n end
         local only
@@ -304,13 +310,22 @@ function Views.EnemyKeys(names)
         end
         return only or n
     end
+    local keys = {}   -- a few hundred names, asked for thousands of times
+    return function(name)
+        if name == nil then return find(name) end
+        local key = keys[name]
+        if not key then key = find(name); keys[name] = key end
+        return key
+    end
 end
 
 -- Every enemy name the dataset knows: what the record keys are computed from.
 local function enemyNames(ds)
-    local names = {}
-    local function add(n) if type(n) == "string" and n ~= "" then names[#names + 1] = n end end
-    for _, ev in ipairs(ds.events) do
+    local names, known = {}, {}
+    local function add(n)
+        if type(n) == "string" and n ~= "" and not known[n] then known[n] = true; names[#names + 1] = n end
+    end
+    for _, ev in ipairs(ds.hunt or ds.events) do
         local p = type(ev.p) == "table" and ev.p or {}
         if ev.k == "ENEMY_SEEN" or ev.k == "ENEMY_NOTE" or ev.k == "PVP_CLASH" or ev.k == "WANTED" or ev.k == "PVP_KILL" then
             add(p.name)
@@ -362,8 +377,9 @@ function Views.Enemies(ds)
         end
     end
     -- Oldest to newest so that the latest observations win.
-    for i = #ds.events, 1, -1 do
-        local ev = ds.events[i]
+    local events = ds.hunt or ds.events
+    for i = #events, 1, -1 do
+        local ev = events[i]
         local p = ev.p or {}
         local inHunt = Views.InHunt(ds, ev)
         -- An honorable kill names its victim (older ones: only for the rival guild).
@@ -429,7 +445,11 @@ function Views.Enemies(ds)
     -- Our own members are never enemies (a name misread, a duel, an older record).
     local ours = {}
     for _, r in ipairs(ds.roster or {}) do if type(r.name) == "string" then ours[#ours + 1] = r.name end end
-    for _, ev in ipairs(ds.events) do if type(ev.n) == "string" then ours[#ours + 1] = ev.n end end
+    local named = {}
+    for _, ev in ipairs(ds.events) do
+        local n = ev.n
+        if type(n) == "string" and not named[n] then named[n] = true; ours[#ours + 1] = n end
+    end
     local ourKeys = {}
     for _, n in ipairs(ours) do ourKeys[enemyKey(n)] = true end
     for i = #list, 1, -1 do
@@ -498,8 +518,8 @@ function Views.PvpScore(ds, enemies)
         horde.l = horde.l + l
         if e.rival then rival.w, rival.l = rival.w + w, rival.l + l end
     end
-    for _, ev in ipairs(ds.events) do
-        if Views.InHunt(ds, ev) and (ev.k == "PVP_KILL" or (ev.k == "PVP_CLASH" and ev.p and ev.p.result == "win")) then
+    for _, ev in ipairs(ds.hunt or ds.events) do
+        if (ev.k == "PVP_KILL" or (ev.k == "PVP_CLASH" and ev.p and ev.p.result == "win")) and Views.InHunt(ds, ev) then
             horde.w = horde.w + 1
         end
     end
@@ -509,11 +529,11 @@ end
 function Views.Wanted(ds)
     local enemies, byKey, enemyKey = Views.Enemies(ds)
     local closed = {}
-    for _, ev in ipairs(ds.events) do
+    for _, ev in ipairs(ds.hunt or ds.events) do
         if ev.k == "WANTED_CLOSE" and ev.refs then closed[ev.refs[1]] = ev end
     end
     local posters = {}
-    for _, ev in ipairs(ds.events) do
+    for _, ev in ipairs(ds.hunt or ds.events) do
         if ev.k == "WANTED" and not closed[ev.id] then
             table.insert(posters, { ev = ev, enemy = byKey[enemyKey(ev.p.name)] })
         end

@@ -2,7 +2,7 @@
 local ADDON, ns = ...
 
 ns.name = ADDON
-ns.version = "1.0.34"
+ns.version = "1.0.35"
 ns.modules = {}
 ns.moduleOrder = {}
 
@@ -66,7 +66,7 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
     local list = handlers[event]
     if not list then return end
     for i = 1, #list do
-        local ok, err = pcall(list[i], event, ...)
+        local ok, err = pcall(ns.Perf.Run, event, list[i], event, ...)
         if not ok then
             printf("erreur sur %s : %s", event, tostring(err))
         end
