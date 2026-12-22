@@ -38,7 +38,9 @@ Sync.CONFIRM_WAIT = 20         -- after the first answer, other members may stil
 
 local vectorCache
 local seenOnWire = {}     -- [id] = time the event went over the wire (sent by us or someone else)
-local requested = {}      -- [author:from] = time of the last request
+local requested = {}      -- [author] = { [number] = time it was last asked for }
+local announced = {}      -- [author] = highest contiguous number another member said to hold
+local catchup             -- catch-up by class in progress (see below)
 local scheduled = {}      -- [id] = time the reply was scheduled
 local lastVectorSent = -math.huge
 local lastVectorSeen = -math.huge -- clock of the last vector received from someone
@@ -266,33 +268,46 @@ end
 Sync.SendEvent = sendEvent
 
 local function request(author, from, to)
-    local key = author .. ":" .. from
-    if requested[key] and clock() - requested[key] < 90 then return end
-    requested[key] = clock()
-    to = math.min(to, from + Sync.MAX_RANGE - 1)
+    local asked, at = requested[author], clock()
+    for s = from, to do asked[s] = at end
     trace("sendR", { a = author, f = from, t = to })
-    Transport.Send(encode({ o = "R", a = author, f = from, t = to }), P.CONTROL)
+    Transport.Send(encode({ o = "R", a = author, f = from, t = to }), P.REQUEST)
 end
+
+-- Catching up class by class: pages bring what is missing, no request per gap meanwhile.
+local function pagedCatchup() return catchup ~= nil and #catchup.steps > 1 end
 
 -- Requests what is missing for an author, based on what we know exists: every gap,
 -- not only the first one (an event that never arrives must not hide the next gaps).
--- At most MAX_GAPS ranges and MAX_ASK numbers per round: after a catch-up by class,
--- the gaps are many and small.
+-- At most MAX_GAPS ranges per round and MAX_ASK numbers awaited: after a catch-up by
+-- class, the gaps are many and small. A number is not asked for again before RETRY, and
+-- the next round waits until half of the numbers awaited have arrived: on 21/12/2026,
+-- asking again after every event received made 318 requests for 236 events, a third of
+-- what a client may send.
 Sync.MAX_GAPS = 8
 Sync.MAX_ASK = 100
+Sync.RETRY = 300
 local function requestMissing(author, knownTop)
+    if pagedCatchup() then return end
     local info = computeVector()[author] or { max = 0, top = 0 }
-    local top = math.max(knownTop or 0, info.top)
-    local from, ranges, asked = info.max + 1, 0, 0
-    while from <= top and ranges < Sync.MAX_GAPS and asked < Sync.MAX_ASK do
-        if has(author, from) then
+    local top = math.max(knownTop or 0, info.top, announced[author] or 0)
+    local asked, t, awaited = requested[author] or {}, clock(), 0
+    requested[author] = asked
+    for s, at in pairs(asked) do
+        if t - at >= Sync.RETRY or has(author, s) then asked[s] = nil else awaited = awaited + 1 end
+    end
+    if awaited > Sync.MAX_ASK / 2 then return end
+    local function wanted(s) return not asked[s] and not has(author, s) end
+    local from, ranges = info.max + 1, 0
+    while from <= top and ranges < Sync.MAX_GAPS and awaited < Sync.MAX_ASK do
+        if not wanted(from) then
             from = from + 1
         else
             local to = from
-            while to < top and not has(author, to + 1) and to - from < Sync.MAX_RANGE - 1 do to = to + 1 end
+            while to < top and to - from < Sync.MAX_RANGE - 1 and wanted(to + 1) do to = to + 1 end
             request(author, from, to)
             ranges = ranges + 1
-            asked = asked + (to - from + 1)
+            awaited = awaited + (to - from + 1)
             from = to + 1
         end
     end
@@ -300,12 +315,13 @@ end
 
 -- Asks right away for every gap we know of (/renatus sync now).
 function Sync.RequestGaps()
-    local n = 0
-    for author, info in pairs(computeVector()) do
-        if info.top > info.max then
-            for key in pairs(requested) do
-                if key:sub(1, #author + 1) == author .. ":" then requested[key] = nil end
-            end
+    local n, vec, tops = 0, computeVector(), {}
+    for author, info in pairs(vec) do tops[author] = info.top end
+    -- also what others announced and never reached us (an author we hold nothing of)
+    for author, max in pairs(announced) do tops[author] = math.max(tops[author] or 0, max) end
+    for author, top in pairs(tops) do
+        if top > (vec[author] and vec[author].max or 0) then
+            requested[author] = nil
             requestMissing(author)
             n = n + 1
         end
@@ -316,9 +332,9 @@ end
 ------------------------------------------------------------------------
 -- Catch-up by class (Q / A)
 ------------------------------------------------------------------------
--- catchup = { steps, step (index), peer, cur (cursor of the next page), asked (clock of
--- the last Q), expect (events announced by A), got, progress (clock), tried = { [peer] } }
-local catchup
+-- catchup = { steps, step (index), peer, cur (cursor of the next page), asked (clock when
+-- the last Q left, nil while it waits in the queue), expect (events announced by A), got,
+-- progress (clock), tried = { [peer] } }
 local essentialDone = false   -- the "essential" class is checked once per session
 Sync.Q_TIMEOUT = 30           -- no answer to Q: ask someone else
 Sync.STALL = 60               -- no event of the page for that long: go on
@@ -386,12 +402,16 @@ end
 
 local function sendQ()
     local c = catchup
-    c.asked, c.expect, c.got = clock(), nil, 0
+    c.asked, c.expect, c.got = nil, nil, 0
     c.tried[c.peer] = true
     local step = c.steps[c.step]
-    trace("sendQ", { to = c.peer, c = step })
+    local peer = c.peer
     Transport.Send(function()
-        return encode({ o = "Q", to = c.peer, c = step, v = vectorMax(), h = holes(), cur = c.cur })
+        if catchup ~= c then return nil end
+        -- the wait for an answer starts now: in the queue (combat, instance), nobody heard it
+        c.asked = clock()
+        trace("sendQ", { to = peer, c = step })
+        return encode({ o = "Q", to = peer, c = step, v = vectorMax(), h = holes(), cur = c.cur })
     end, P.CONTROL)
 end
 
@@ -425,11 +445,13 @@ local function watch()
     if not c or not C_Timer then return end
     local t = clock()
     if not c.expect then
-        if t - c.asked >= Sync.Q_TIMEOUT then
+        if c.asked and t - c.asked >= Sync.Q_TIMEOUT then
             local peer = otherPeer(c.tried)
             if not peer then
                 trace("catchupStop", { why = "personne ne repond" })
                 catchup = nil
+                -- no page will come: ask gap by gap (held back during the catch-up)
+                if #c.steps > 1 then Sync.RequestGaps() end
                 return
             end
             c.peer = peer
@@ -479,7 +501,7 @@ Sync.Confirm = confirm
 function handlers.V(sender, msg)
     if type(msg.v) ~= "table" then return end
     local mine = computeVector()
-    local peerBehind, behind = false, 0
+    local peerBehind, behind, ahead = false, 0, {}
     -- what they hold of mine: numbers already taken (Store.SeenOwn)
     local me = ns.Context.Me()
     local held = isInt(msg.v[me]) and msg.v[me] or 0
@@ -511,7 +533,8 @@ function handlers.V(sender, msg)
                     if behind >= Sync.CATCHUP_MIN then break end
                     if not has(author, s) then behind = behind + 1 end
                 end
-                requestMissing(author, max)
+                ahead[author] = max
+                announced[author] = math.max(announced[author] or 0, max)
             end
         end
     end
@@ -524,6 +547,9 @@ function handlers.V(sender, msg)
     if behind >= Sync.CATCHUP_MIN or not essentialDone then
         startCatchup(Transport.ShortName(sender), behind >= Sync.CATCHUP_MIN)
     end
+    -- After the catch-up started, which holds these back: dozens of them used to leave
+    -- before the Q, that timed out in our own queue (21/12/2026).
+    for author, max in pairs(ahead) do requestMissing(author, max) end
     -- They are missing things: announce our vector so they can request.
     if peerBehind and C_Timer then
         C_Timer.After(2 + math.random() * 6, function() Sync.SendVector(false) end)

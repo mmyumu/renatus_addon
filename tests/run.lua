@@ -1613,8 +1613,9 @@ end)
 test("rattrapage : un nouveau venu demande les classes dans l'ordre, puis l'historique", function()
     local ns, S = boot({ specIndex = 1, me = CAROL })
     Stub.deliver(wire(ns, { o = "V", pr = 1, v = { [ALICE.guid] = 154 } }), "Bob-Forever")
-    Stub.advance(15) -- the gap requests (R) go first
+    Stub.advance(1) -- no gap request (R) ahead of it, nor during the catch-up
     local qs = ops(ns, S.sent, "Q")
+    eq(#ops(ns, S.sent, "R"), 0)
     eq(#qs, 1); eq(qs[1].to, "Bob"); eq(qs[1].c, "essential")
     eq(ns.Sync.Catchup().class, "essential")
     -- Bob: one event in this class
@@ -1650,6 +1651,38 @@ test("rattrapage : sans reponse, un autre membre est sollicite", function()
     Stub.advance(2)
     qs = ops(ns, S.sent, "Q")
     eq(#qs, 3); eq(qs[3].c, "gazette"); eq(qs[3].to, "Bob")
+end)
+
+test("rattrapage : la question en file (instance) n'expire pas ; sans reponse, trous demandes un a un", function()
+    local ns, S = boot({ specIndex = 1, me = CAROL, instance = { type = "party", name = "Mortemines", iid = 36 } })
+    Stub.deliver(wire(ns, { o = "V", pr = 1, v = { [ALICE.guid] = 300 } }), "Bob-Forever")
+    Stub.advance(120)
+    assert(ns.Sync.Catchup(), "toujours en attente")
+    S.instance = nil
+    Stub.advance(5)
+    eq(#ops(ns, S.sent, "Q"), 1); eq(#ops(ns, S.sent, "R"), 0)
+    Stub.advance(60)   -- Bob does not answer, nobody else
+    eq(ns.Sync.Catchup(), nil)
+    eq(#ops(ns, S.sent, "R"), 4, "100 numeros, par 25")
+end)
+
+test("trous : un numero demande ne l'est pas a nouveau a chaque evenement recu", function()
+    local ns, S = boot({ specIndex = 1, me = BOB })
+    Stub.deliver(wire(ns, { o = "V", pr = 1, v = { [ALICE.guid] = 40 } }), "Alice-Forever")
+    Stub.advance(10)
+    eq(#ops(ns, S.sent, "R"), 2)
+    for s = 1, 39 do
+        if s % 2 == 0 then
+            Stub.deliver(wire(ns, { o = "E", e = { v = 1, id = ALICE.guid .. ":" .. s, a = ALICE.guid, n = "Alice", s = s,
+                k = "QUEST_DONE", t = Stub.state.now - DAY, vis = "G", prov = "OBS", p = {} } }), "Alice-Forever")
+        end
+    end
+    Stub.advance(60)
+    eq(#ops(ns, S.sent, "R"), 2, "rien de nouveau a demander")
+    Stub.advance(ns.Sync.RETRY)
+    Stub.deliver(wire(ns, { o = "V", pr = 1, v = { [ALICE.guid] = 40 } }), "Alice-Forever")
+    Stub.advance(30)
+    assert(#ops(ns, S.sent, "R") > 2, "redemandes plus tard")
 end)
 
 test("rattrapage : un membre a jour ne verifie l'essentiel qu'une fois par session", function()
