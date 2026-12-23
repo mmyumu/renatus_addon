@@ -1,5 +1,7 @@
 /* Admin window, on top of the launcher's palette (style.css). */
 body { padding: 0; display: flex; flex-direction: column; height: 100vh; }
+/* `hidden` wins over any `display` set below or in style.css. */
+[hidden] { display: none !important; }
 
 .bar {
   display: flex; align-items: center; gap: 16px;
