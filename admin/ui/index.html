@@ -169,7 +169,7 @@
           <span id="special-reminders"></span>
         </div>
         <div id="special-form" hidden>
-          <p class="hint">Un hors-série paraît à part : numéroté à part en jeu, il ne décale pas le prochain numéro régulier, ses faits restent à raconter pour la gazette, et il n'a pas de cartes d'album. Le thème donne l'angle à l'IA, jamais des faits.</p>
+          <p class="hint">Un hors-série paraît à part : numéroté à part en jeu, sans cartes d'album. Par défaut, il ne décale pas le prochain numéro régulier et ses faits restent à raconter pour la gazette. Le thème donne l'angle à l'IA, jamais des faits.</p>
           <div class="field"><span>Thème</span><select id="special-theme"></select>
             <span id="special-member-box" hidden>Membre <select id="special-member"></select></span>
           </div>
@@ -205,6 +205,7 @@
           <div class="facts-presets">
             <span class="hint">Cocher seulement :</span>
             <button id="facts-default" class="small">Depuis le dernier numéro</button>
+            <button id="facts-since-issue" class="small" data-preset="issue" hidden>Depuis le dernier numéro</button>
             <button class="small" data-preset="today">Aujourd'hui</button>
             <button class="small" data-preset="day">Dernières 24 h</button>
             <button class="small" data-preset="week">7 derniers jours</button>
@@ -226,6 +227,7 @@
               <tbody id="facts-rows"></tbody>
             </table>
           </div>
+          <label id="special-told-box" hidden><input type="checkbox" id="special-told"> Compter ces faits comme parus : le prochain numéro régulier repartira de ce hors-série</label>
           <div class="buttons">
             <span id="facts-count" class="hint"></span>
             <button id="preview">Voir la demande</button>

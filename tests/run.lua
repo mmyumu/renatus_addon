@@ -4439,6 +4439,29 @@ test("numeros : deux parutions la meme semaine = deux numeros ; evenements cites
     eq(marked, 1, "l'evenement cite porte la mention")
 end)
 
+test("hors-serie qui compte comme paru : le numero regulier suivant repart de lui", function()
+    local now = time()
+    for _, told in ipairs({ true, false }) do
+        local ns = boot({ specIndex = 1, rank = 3, roster = { { name = "Testeur", rank = 3 }, { name = "Bob", rank = 1 } } })
+        local cells = { { pg = 1, r = 1, w = 12, b = { { t = "story", a = "@1" } } } }
+        local seq = 0
+        local function issue(key, t, extra)
+            local p = { edition = key, till = t, cells = cells }
+            for k, v in pairs(extra or {}) do p[k] = v end
+            foreign(ns, "Player-1-BOB", "Bob", seq + 1, "ARTICLE", { title = key, body = "x", edition = key, order = 1 }, t)
+            foreign(ns, "Player-1-BOB", "Bob", seq + 2, "EDITION", p, t)
+            seq = seq + 2
+        end
+        issue("E1", now - 900)
+        issue("hs:noel", now - 500, { special = "Spécial Noël", since = now - 900, told = told or nil })
+        issue("E2", now - 100)
+        local list = ns.Views.Editions(ns.Store.Dataset())
+        eq(list[1].key, "E2"); eq(list[1].number, 2)
+        eq(list[1].since, told and now - 500 or now - 900)
+        eq(list[2].since, now - 900)
+    end
+end)
+
 test("hors-serie : numerote a part, la gazette s'ouvre sur le numero regulier, bouton et notification jusqu'a lecture", function()
     local ns = boot({ specIndex = 1, rank = 3, roster = { { name = "Testeur", rank = 3 }, { name = "Bob", rank = 1 } } })
     local now = time()

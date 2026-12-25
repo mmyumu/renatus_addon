@@ -391,7 +391,8 @@ function countFacts() {
   previewHint();
 }
 
-const tickedKeys = () => [...ticked].sort().join(",");
+const countsAsTold = () => !!selection?.special && $("special-told").checked;
+const tickedKeys = () => [...ticked].sort().join(",") + (countsAsTold() ? "|told" : "");
 
 // The request shown under the facts is the one sent, unless the ticks changed since.
 function previewHint() {
@@ -400,7 +401,7 @@ function previewHint() {
   const fresh = previewKeys === tickedKeys();
   hint.textContent = fresh
     ? "Modifiable : c'est ce texte qui part à l'IA avec « Rédiger »."
-    : "Les faits cochés ont changé : cette demande ne partira pas. « Voir la demande » pour la refaire.";
+    : "Les faits cochés (ou la case du hors-série) ont changé : cette demande ne partira pas. « Voir la demande » pour la refaire.";
   hint.className = fresh ? "hint" : "hint error";
 }
 
@@ -442,6 +443,8 @@ function fillFacts() {
   const recent = selection.candidates.filter((c) => c.recent).length;
   const sp = selection.special;
   $("facts-default").textContent = sp ? "Par défaut" : selection.afterIssue ? "Depuis le dernier numéro" : "Par défaut (30 jours)";
+  $("facts-since-issue").hidden = !sp || !selection.lastIssue;
+  $("special-told-box").hidden = !sp;
   // A previous issue still waiting in game is the last one: said, or "since the last
   // issue" would seem to ignore the one published.
   const last = selection.issuePending
@@ -456,6 +459,7 @@ function fillFacts() {
 }
 
 function renderSelection(sel, busy) {
+  if (selectionStale) sel = null;
   $("selection").hidden = !sel;
   $("prepare-gazette").textContent = sel ? "Actualiser la liste" : "Choisir les faits";
   if (!sel) { selectionKey = null; return; }
@@ -490,6 +494,7 @@ const SPECIAL_GROUPS = [
 ];
 let specials = [];
 let specialFilled = null;
+let selectionStale = false;
 
 const isSpecial = () => document.querySelector('input[name="issue-kind"]:checked').value === "special";
 const theme = () => specials.find((t) => t.key === $("special-theme").value);
@@ -538,9 +543,17 @@ function renderSpecials(s) {
       $("special-theme").value = t.key;
       fillSpecial();
       showIssueKind();
+      dropSelection();
     });
     box.appendChild(b);
   }
+}
+
+// The facts listed no longer match the form: they are hidden until listed again, or
+// « Rédiger » would write the issue prepared before.
+function dropSelection() {
+  selectionStale = true;
+  renderSelection(state?.selection, !!state?.busy);
 }
 
 // The theme's title, brief and period, the portrait's member filled in.
@@ -562,14 +575,21 @@ function showIssueKind() {
   $("special-form").hidden = !isSpecial();
 }
 
-function prepareIssue() {
+// The facts just listed replace the ones shown; after an error, nothing changes.
+function showPrepared(s) {
+  if (!s) return;
+  selectionStale = false;
   selectionKey = null;
-  if (!isSpecial()) return call("prepare_gazette");
+  renderSelection(s.selection, !!s.busy);
+}
+
+async function prepareIssue() {
+  if (!isSpecial()) return showPrepared(await call("prepare_gazette"));
   const t = theme();
   const since = fromLocalInput($("special-since").value);
   const until = fromLocalInput($("special-until").value);
   if (!t || Number.isNaN(since) || Number.isNaN(until)) return report("Période du hors-série incomplète.");
-  call("prepare_special", {
+  showPrepared(await call("prepare_special", {
     theme: {
       kind: t.kind,
       title: $("special-title").value,
@@ -578,7 +598,7 @@ function prepareIssue() {
     },
     since,
     until,
-  });
+  }));
 }
 
 // Gazette draft: what came back, what the checks rejected, the articles as written.
@@ -1291,7 +1311,9 @@ $("check-admin").addEventListener("click", () => call("check_admin_addon"));
 $("app-update").addEventListener("click", () => call("update_app"));
 $("refresh-rival").addEventListener("click", () => call("refresh_rival", { rival: $("rival").value }));
 $("prepare-gazette").addEventListener("click", prepareIssue);
-for (const r of document.querySelectorAll('input[name="issue-kind"]')) r.addEventListener("change", showIssueKind);
+for (const r of document.querySelectorAll('input[name="issue-kind"]')) r.addEventListener("change", () => { showIssueKind(); dropSelection(); });
+$("special-told").addEventListener("change", previewHint);
+$("special-form").addEventListener("input", dropSelection);
 $("special-theme").addEventListener("change", fillSpecial);
 $("special-member").addEventListener("change", fillSpecial);
 $("facts-all").addEventListener("click", () => tickShown(true));
@@ -1308,7 +1330,7 @@ for (const b of document.querySelectorAll(".facts-presets [data-preset]")) {
   b.addEventListener("click", () => {
     const now = Date.now() / 1000;
     const midnight = new Date().setHours(0, 0, 0, 0) / 1000;
-    const since = { today: midnight, day: now - 86400, week: now - 7 * 86400, untold: -Infinity }[b.dataset.preset];
+    const since = { today: midnight, day: now - 86400, week: now - 7 * 86400, untold: -Infinity, issue: selection.lastIssue }[b.dataset.preset];
     ticked.clear();
     if (since !== undefined) {
       for (const c of selection.candidates) if (statusOf(c) !== "told" && c.when >= since) ticked.add(c.key);
@@ -1326,7 +1348,7 @@ for (const th of document.querySelectorAll(".facts-table th[data-sort]")) {
     fillFacts();
   });
 }
-$("write-gazette").addEventListener("click", () => call("write_gazette", { keys: [...ticked], request: shownRequest() }));
+$("write-gazette").addEventListener("click", () => call("write_gazette", { keys: [...ticked], told: countsAsTold(), request: shownRequest() }));
 $("propose-gazette").addEventListener("click", () => call("propose_gazette"));
 $("discard-gazette").addEventListener("click", () => call("discard_gazette"));
 $("pick-articles").addEventListener("click", () => call("pick_articles_dir"));
@@ -1335,7 +1357,7 @@ $("pick-wow").addEventListener("click", () => { settingsShown = false; call("pic
 $("open-addons").addEventListener("click", () => call("open_folder", { which: "addons" }));
 $("preview").addEventListener("click", async () => {
   try {
-    const p = await invoke("preview_gazette", { keys: [...ticked] });
+    const p = await invoke("preview_gazette", { keys: [...ticked], told: countsAsTold() });
     $("preview-summary").textContent = p.summary.join("\n");
     $("preview-prompt").value = p.prompt;
     $("preview-box").hidden = false;

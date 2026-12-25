@@ -222,7 +222,7 @@ pub fn issue_due(paths: &WowPaths, ch: &Chronicle) -> bool {
     let waiting = pending(paths, ch);
     if waiting
         .iter()
-        .any(|i| str_of(i, "kind") == Some("EDITION") && !issues::in_special(i))
+        .any(|i| str_of(i, "kind") == Some("EDITION") && !issues::apart(i))
     {
         return false;
     }
@@ -365,7 +365,10 @@ pub fn gazette(
     if let Some(s) = &sel.special {
         // The addon numbers special issues apart and shows their title and period.
         layout["p"]["special"] = json!(s.title);
-        layout["p"]["since"] = json!(sel.since);
+        layout["p"]["since"] = json!(b.since);
+        if s.told {
+            layout["p"]["told"] = json!(true);
+        }
     }
     out.notes.push(format!(
         "Mise en page : {}.",

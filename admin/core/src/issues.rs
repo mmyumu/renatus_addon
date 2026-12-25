@@ -5,7 +5,7 @@
 //! Nothing new travels for this: every ARTICLE event already carries its sources (refs),
 //! synced to every member, and the addon derives "Paru dans le n° X" the same way.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -50,16 +50,39 @@ pub fn in_special(item: &Value) -> bool {
     str_of(payload(item), "edition").is_some_and(special::is_special)
 }
 
+/// Whether an EDITION belongs to a special issue the regular gazette ignores: not one
+/// published as told (payload `told`, see special.rs).
+pub fn apart(edition: &Value) -> bool {
+    in_special(edition) && !special::is_told(payload(edition))
+}
+
+/// Keys of the special issues published as told, or waiting in Press.lua.
+fn told_specials<'a>(ch: &'a Chronicle, pending: &'a [Value]) -> HashSet<&'a str> {
+    ch.of_kind("EDITION")
+        .chain(
+            pending
+                .iter()
+                .filter(|i| str_of(i, "kind") == Some("EDITION")),
+        )
+        .filter(|e| in_special(e) && !apart(e))
+        .filter_map(|e| str_of(payload(e), "edition"))
+        .collect()
+}
+
 /// Event id -> the first article of a regular issue that cites it: published ones, then
-/// those waiting in Press.lua. Special issues do not count: their facts stay new for the
-/// regular gazette.
+/// those waiting in Press.lua. Special issues do not count (their facts stay new for the
+/// regular gazette), except those published as told.
 pub fn cited(ch: &Chronicle, pending: &[Value]) -> HashMap<String, Use> {
     let mut out: HashMap<String, Use> = HashMap::new();
-    let mut published: Vec<&Value> = ch.of_kind("ARTICLE").filter(|e| !in_special(e)).collect();
+    let told = told_specials(ch, pending);
+    let counts = |e: &Value| {
+        !in_special(e) || str_of(payload(e), "edition").is_some_and(|k| told.contains(k))
+    };
+    let mut published: Vec<&Value> = ch.of_kind("ARTICLE").filter(|e| counts(e)).collect();
     published.sort_by(|a, b| num_of(a, "t").total_cmp(&num_of(b, "t")));
     let waiting = pending
         .iter()
-        .filter(|i| str_of(i, "kind") == Some("ARTICLE") && !in_special(i));
+        .filter(|i| str_of(i, "kind") == Some("ARTICLE") && counts(i));
     for (item, is_pending) in published
         .into_iter()
         .map(|e| (e, false))
@@ -86,7 +109,7 @@ pub fn cited(ch: &Chronicle, pending: &[Value]) -> HashMap<String, Use> {
 
 /// End of the period covered by the latest regular issue, published or waiting in
 /// Press.lua: its EDITION's `till` (when it was written), else the EDITION's or the
-/// articles' time. Special issues are left out.
+/// articles' time. Special issues are left out, except those published as told.
 pub fn last_issue_end(ch: &Chronicle, pending: &[Value]) -> Option<f64> {
     let editions = ch
         .of_kind("EDITION")
@@ -95,7 +118,7 @@ pub fn last_issue_end(ch: &Chronicle, pending: &[Value]) -> Option<f64> {
                 .iter()
                 .filter(|i| str_of(i, "kind") == Some("EDITION")),
         )
-        .filter(|e| !in_special(e))
+        .filter(|e| !apart(e))
         .map(|e| {
             let till = num_of(payload(e), "till");
             if till > 0.0 {
@@ -144,6 +167,8 @@ pub struct Selection {
     pub until: f64,
     /// Whether `since` comes from a previous issue (else the last FIRST_DAYS days).
     pub after_issue: bool,
+    /// End of the previous issue, also given for a special one.
+    pub last_issue: Option<f64>,
     /// Whether that previous issue is still waiting in Press.lua (written, not yet
     /// published or ignored in game): until then it counts as the last issue.
     pub issue_pending: bool,
@@ -163,12 +188,24 @@ pub struct Selection {
 
 impl Selection {
     /// The brief sent to the AI for these facts: its period starts at the previous issue,
-    /// or earlier if older facts are ticked.
+    /// or earlier if older facts are ticked. A special issue keeps its own period, but one
+    /// published as told starts at the previous issue when nothing older is ticked.
     pub fn brief_for(&self, keys: &[String]) -> Brief {
         let mut b = self.brief.select(keys);
-        b.since = b.facts.iter().map(|f| f.when).fold(self.since, f64::min);
+        let start = match (&self.special, self.last_issue) {
+            (Some(s), Some(last)) if s.told && last < self.until => self.since.max(last),
+            _ => self.since,
+        };
+        b.since = b.facts.iter().map(|f| f.when).fold(start, f64::min);
         b.special = self.special.clone();
         b
+    }
+
+    /// Marks a special issue as told or not (special.rs); nothing to do for a regular one.
+    pub fn count_as_told(&mut self, told: bool) {
+        if let Some(s) = &mut self.special {
+            s.told = told;
+        }
     }
 
     pub fn checked_keys(&self) -> Vec<String> {
@@ -216,6 +253,7 @@ pub fn prepare(ch: &Chronicle, pending: &[Value], now: f64) -> Selection {
         since,
         until: now,
         after_issue: last.is_some(),
+        last_issue: last,
         issue_pending: last.is_some() && last != published,
         candidates,
         brief,
@@ -398,6 +436,7 @@ mod tests {
             title: "Spécial {member}".into(),
             brief: "tout sur {member}".into(),
             member: Some("Alice".into()),
+            told: false,
         };
         let hs = special::prepare(&ch, &[], &theme, now - 10.0 * DAY, now, now).unwrap();
         assert!(special::is_special(&hs.edition));
@@ -427,5 +466,71 @@ mod tests {
             .is_err(),
             "a portrait needs its member"
         );
+    }
+
+    #[test]
+    fn a_special_issue_published_as_told_counts_as_the_last_one() {
+        let now = 100.0 * DAY;
+        let mut art = ev(
+            "A:9",
+            "ARTICLE",
+            now - 2.0 * DAY,
+            json!({"title": "Conte de Noël", "edition": "hs:x"}),
+        );
+        art["refs"] = json!(["A:2"]);
+        let layout = ev(
+            "A:10",
+            "EDITION",
+            now - 2.0 * DAY,
+            json!({"edition": "hs:x", "till": now - 2.0 * DAY, "told": true}),
+        );
+        let facts = vec![
+            ev("A:1", "AI_CONSENT", 0.0, json!({"ok": true})),
+            ev("A:2", "LEVEL_UP", now - 3.0 * DAY, json!({"lvl": 10})),
+            ev("A:3", "LEVEL_UP", now - DAY, json!({"lvl": 11})),
+        ];
+        let check = |ch: &Chronicle, pending: &[Value], waiting: bool| {
+            let s = prepare(ch, pending, now);
+            assert_eq!(s.since, now - 2.0 * DAY, "the next issue starts after it");
+            assert!(s.after_issue && s.issue_pending == waiting);
+            let find = |lvl: &str| s.candidates.iter().find(|c| c.text.contains(lvl)).unwrap();
+            let told = find("niveau 10");
+            assert!(!told.checked && told.used.as_deref().unwrap().contains("Conte de Noël"));
+            assert!(find("niveau 11").checked);
+        };
+        let mut published = facts.clone();
+        published.extend([art.clone(), layout.clone()]);
+        let published = chronicle(published);
+        check(&published, &[], false);
+        // still waiting in Press.lua
+        art["kind"] = json!("ARTICLE");
+        let mut waiting = layout;
+        waiting["kind"] = json!("EDITION");
+        check(&chronicle(facts), &[art, waiting], true);
+
+        // The period of a special issue: its own, or since the last issue once it counts
+        // as told and nothing older is ticked.
+        let theme = Special {
+            kind: special::Kind::Theme,
+            title: "Spécial Noël".into(),
+            brief: String::new(),
+            member: None,
+            told: false,
+        };
+        let since = now - 10.0 * DAY;
+        let mut hs = special::prepare(&published, &[], &theme, since, now, now).unwrap();
+        assert_eq!(hs.last_issue, Some(now - 2.0 * DAY));
+        let all = hs.checked_keys();
+        assert_eq!(all.len(), 2, "facts already told stay ticked");
+        let new: Vec<String> = hs
+            .candidates
+            .iter()
+            .filter(|c| c.used.is_none())
+            .map(|c| c.key.clone())
+            .collect();
+        assert_eq!(hs.brief_for(&new).since, since);
+        hs.count_as_told(true);
+        assert_eq!(hs.brief_for(&new).since, now - 2.0 * DAY);
+        assert_eq!(hs.brief_for(&all).since, now - 3.0 * DAY);
     }
 }

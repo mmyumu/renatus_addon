@@ -336,16 +336,18 @@ async fn refresh_rival(app: AppHandle, rival: String) -> Result<View, String> {
 }
 
 /// Writes the AI gazette as a draft shown in the Gazette tab: nothing goes to Press.lua
-/// before "Proposer en jeu" (propose_gazette). `keys`: the facts ticked in the selection.
+/// before "Proposer en jeu" (propose_gazette). `keys`: the facts ticked in the selection;
+/// `told`: a special issue counts them as told (special.rs).
 #[tauri::command]
 async fn write_gazette(
     app: AppHandle,
     keys: Vec<String>,
+    told: bool,
     request: Option<String>,
 ) -> Result<View, String> {
     // The request shown (and maybe edited) in the window, sent as is.
     let request = request.filter(|r| !r.trim().is_empty());
-    let sel = app
+    let mut sel = app
         .state::<Shared>()
         .state
         .lock()
@@ -353,6 +355,7 @@ async fn write_gazette(
         .selection
         .clone()
         .ok_or("Prépare d'abord la gazette (liste des faits).")?;
+    sel.count_as_told(told);
     let result = busy(&app, "Gazette", move |cfg, _, ch| {
         Ok(ops::gazette(
             ch,
@@ -642,8 +645,8 @@ async fn prepare_special(
 
 /// What would be sent to the AI for these facts.
 #[tauri::command]
-async fn preview_gazette(app: AppHandle, keys: Vec<String>) -> Result<Preview, String> {
-    let sel = app
+async fn preview_gazette(app: AppHandle, keys: Vec<String>, told: bool) -> Result<Preview, String> {
+    let mut sel = app
         .state::<Shared>()
         .state
         .lock()
@@ -651,6 +654,7 @@ async fn preview_gazette(app: AppHandle, keys: Vec<String>) -> Result<Preview, S
         .selection
         .clone()
         .ok_or("Prépare d'abord la gazette (liste des faits).")?;
+    sel.count_as_told(told);
     let cfg = config(&app);
     tauri::async_runtime::spawn_blocking(move || {
         let paths = game_paths(&cfg)?;

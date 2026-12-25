@@ -229,11 +229,15 @@ pub fn editions(ch: &Chronicle) -> Vec<Edition> {
                 .and_then(|p| p.get("since"))
                 .and_then(Value::as_f64)
                 .unwrap_or(e.till - 7.0 * DAY);
+            // Published as told: the next regular issue starts after it.
+            if lay.is_some_and(special::is_told) {
+                last_till = Some(last_till.map_or(e.till, |t| t.max(e.till)));
+            }
         } else {
             regular += 1;
             e.number = regular;
             e.since = last_till.unwrap_or(e.till - 7.0 * DAY);
-            last_till = Some(e.till);
+            last_till = Some(last_till.map_or(e.till, |t| t.max(e.till)));
         }
     }
     list

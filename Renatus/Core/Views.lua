@@ -665,6 +665,7 @@ function Views.Layouts(events)
                 -- special issue ("hors-série"): its title and the start of its period
                 layout.special = type(ev.p.special) == "string" and ev.p.special ~= "" and ev.p.special:sub(1, 60) or nil
                 layout.since = tonumber(ev.p.since)
+                layout.told = ev.p.told == true or nil
                 table.insert(out, layout)
             end
         end
@@ -705,7 +706,8 @@ end
 -- issue that was being read when they were written (p.edition), else with the latest issue
 -- published before them; each issue lists its letters oldest first (e.letters).
 -- Special issues ("hors-série", key "hs:…", written by Renatus Admin) are numbered apart
--- (e.special = their title) and cover their own period: the regular issues ignore them.
+-- (e.special = their title) and cover their own period: the regular issues ignore them,
+-- unless published as told (layout.told): the next regular issue then starts after them.
 Views.SPECIAL_PREFIX = "hs:"
 
 function Views.IsSpecialKey(key)
@@ -772,7 +774,7 @@ function Views.Editions(ds)
         end)
     end
     local cited = {}
-    local count, lastRegular = { regular = 0, special = 0 }, nil
+    local count, lastTill = { regular = 0, special = 0 }, nil
     for i = #list, 1, -1 do
         local e = list[i]
         if Views.IsSpecialKey(e.key) then
@@ -780,11 +782,12 @@ function Views.Editions(ds)
             count.special = count.special + 1
             e.number = count.special
             e.since = e.layout and e.layout.since or (e.till - 7 * DAY)
+            if e.layout and e.layout.told then lastTill = math.max(lastTill or e.till, e.till) end
         else
             count.regular = count.regular + 1
             e.number = count.regular
-            e.since = lastRegular and lastRegular.till or (e.till - 7 * DAY)
-            lastRegular = e
+            e.since = lastTill or (e.till - 7 * DAY)
+            lastTill = math.max(lastTill or e.till, e.till)
         end
         e.label = "Paru le " .. Views.DateLabel(e.t)
         e.period = Views.PeriodLabel(e.since, e.till)

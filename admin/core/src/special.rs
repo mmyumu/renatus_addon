@@ -5,6 +5,9 @@
 //! Its theme picks the period, the facts ticked by default and an editorial brief added
 //! to the prompt (`{special}`, see gazette::PROMPT). The addon numbers special issues apart
 //! and shows them as such (EDITION payload `special`: their title).
+//!
+//! On demand (`Special::told`, EDITION payload `told`), a special issue counts as told
+//! like a regular one: its facts are used, and the next regular issue starts after it.
 
 use chrono::{Datelike, Duration, NaiveDate, TimeZone, Weekday};
 use serde::{Deserialize, Serialize};
@@ -24,6 +27,11 @@ pub const REMIND_AFTER: i64 = 1;
 
 pub fn is_special(edition: &str) -> bool {
     edition.starts_with(PREFIX)
+}
+
+/// Whether an EDITION payload marks its special issue as told (`Special::told`).
+pub fn is_told(edition: &Value) -> bool {
+    edition.get("told").and_then(Value::as_bool) == Some(true)
 }
 
 pub fn edition_key(now: f64) -> String {
@@ -278,6 +286,9 @@ pub struct Special {
     pub brief: String,
     #[serde(default)]
     pub member: Option<String>,
+    /// Its facts count as told for the regular gazette, which starts again after it.
+    #[serde(default)]
+    pub told: bool,
 }
 
 impl Special {
@@ -290,6 +301,7 @@ impl Special {
             title: fill(&self.title),
             brief: fill(&self.brief),
             member: (!member.is_empty()).then(|| member.to_string()),
+            told: self.told,
         }
     }
 
@@ -372,6 +384,7 @@ pub fn prepare(
         since,
         until,
         after_issue: false,
+        last_issue: issues::last_issue_end(ch, pending).filter(|t| *t < now),
         issue_pending: false,
         candidates,
         brief,
@@ -447,6 +460,7 @@ mod tests {
             title: "Spécial {member}".into(),
             brief: PORTRAIT_BRIEF.into(),
             member: Some("Alice".into()),
+            told: false,
         };
         let r = s.resolved();
         assert_eq!(r.title, "Spécial Alice");
