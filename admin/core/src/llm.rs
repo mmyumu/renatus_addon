@@ -84,6 +84,9 @@ pub fn run(prompt: &str, command: &[String], timeout: Duration) -> Result<String
         .trim()
         .to_string();
     if !status.success() {
+        // Claude Code reports its errors in the JSON on stdout; stderr may only hold
+        // harmless ssh warnings, which must not hide them.
+        unwrap(&out)?;
         let detail = if err.is_empty() { &out } else { &err };
         let tail: String = detail
             .chars()
@@ -154,6 +157,14 @@ mod tests {
         assert!(run("", &slow, Duration::from_millis(300))
             .unwrap_err()
             .contains("pas de réponse"));
+        let failing = vec![
+            "sh".to_string(),
+            "-c".to_string(),
+            r#"echo warning >&2; echo '{"type":"result","is_error":true,"result":"login expired"}'; exit 1"#
+                .to_string(),
+        ];
+        let error = run("", &failing, Duration::from_secs(5)).unwrap_err();
+        assert!(error.contains("login expired"), "{error}");
         let missing = vec!["renatus-no-such-program".to_string()];
         assert!(run("", &missing, Duration::from_secs(1))
             .unwrap_err()

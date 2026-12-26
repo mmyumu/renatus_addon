@@ -4462,7 +4462,7 @@ test("hors-serie qui compte comme paru : le numero regulier suivant repart de lu
     end
 end)
 
-test("hors-serie : numerote a part, la gazette s'ouvre sur le numero regulier, bouton et notification jusqu'a lecture", function()
+test("hors-serie : numerote a part, la gazette s'ouvre sur le dernier paru, bouton et notification jusqu'a lecture", function()
     local ns = boot({ specIndex = 1, rank = 3, roster = { { name = "Testeur", rank = 3 }, { name = "Bob", rank = 1 } } })
     local now = time()
     local cells = { { pg = 1, r = 1, w = 12, b = { { t = "story", a = "@1" } } } }
@@ -4480,8 +4480,18 @@ test("hors-serie : numerote a part, la gazette s'ouvre sur le numero regulier, b
     eq(#N.Notices().specials, 1)
     ns.UI.Open("gazette")
     local c = RenatusMainFrame.containers.gazette
-    eq(c.front.topRight:GetText(), "ÉDITION N° 1", "le numero regulier, pas le hors-serie plus recent")
+    eq(c.front.topRight:GetText(), "HORS-SÉRIE N° 1", "le plus recent, hors-serie compris")
     local btn = c.paper.special
+    eq(btn:IsShown(), false, "deja a l'ecran")
+    -- a newer regular issue comes first; the unread special issue keeps its glowing shortcut
+    ns.char.ui.specialsRead = nil
+    foreign(ns, "Player-1-BOB", "Bob", 5, "ARTICLE", { title = "Lendemain", body = "z", edition = "E2", order = 1 }, now - 10)
+    foreign(ns, "Player-1-BOB", "Bob", 6, "EDITION", { edition = "E2", till = now - 10, cells = cells }, now - 10)
+    c:Refresh()
+    eq(c.front.topRight:GetText(), "ÉDITION N° 2")
+    -- the whole bar fits: left group, gaps and right group
+    assert(c.archives:GetWidth() + 12 + c.pagePrev:GetWidth() + 4 + c.pageNext:GetWidth() + 6 + btn:GetWidth()
+        + 6 + c.paper.sources:GetWidth() + 6 + c.paper.letter:GetWidth() <= ns.UI.CONTENT_W, "la barre deborde")
     eq(btn:IsShown(), true); eq(btn.halo:IsShown(), true); eq(btn.unread.label:GetText(), "!")
     btn:Click()
     eq(c.front.topRight:GetText(), "HORS-SÉRIE N° 1")
@@ -4489,12 +4499,12 @@ test("hors-serie : numerote a part, la gazette s'ouvre sur le numero regulier, b
     eq(#N.Notices().specials, 0, "lu")
     eq(btn:IsShown(), false, "pas de raccourci vers le numero affiche")
     -- back on the regular issue: the shortcut stays (out this week), without glowing
-    c:OpenEdition(2)
+    c:OpenEdition(1)
     eq(btn:IsShown(), true); eq(btn.halo:IsShown(), false)
     -- archives: special issues first
     c:OpenArchive()
     eq(c.archive.list.rows[1].number:GetText(), "HS n° 1")
-    eq(c.archive.list.rows[2].number:GetText(), "N° 1")
+    eq(c.archive.list.rows[2].number:GetText(), "N° 2")
 end)
 
 print("Notifications (icone de la gazette)")

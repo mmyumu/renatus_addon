@@ -7,8 +7,8 @@
 -- Clicking an article opens it in full. The admin addon can show an unpublished
 -- edition here as a preview (UI.GazettePreview).
 -- Special issues ("hors-série") are numbered apart and listed first in the archives;
--- the tab opens on the latest regular issue, and a glowing "Hors-série" button under the
--- page leads to a special issue not read yet (or out this week).
+-- the tab opens on the latest issue, special or not. Once a newer issue is out, a "Hors-série"
+-- button under the page leads to a special issue not read yet (glowing) or out this week.
 local _, ns = ...
 local UI = ns.UI
 local Types = ns.Types
@@ -362,8 +362,13 @@ local function build(c)
         halo:SetAlpha(0.5 + 0.35 * math.sin(clock * 3))
     end)
     -- A special issue not read yet (or out this week): a glowing shortcut to it.
-    page.special = UI.Button(c, "Hors-série", 240, 22, function()
+    -- Its title goes in the tooltip: the bar has 166 px left between "Page ›" and "Sources".
+    page.special = UI.Button(c, "Hors-série", 130, 22, function()
         if page.special.index then UI.Click(); c:OpenEdition(page.special.index) end
+    end)
+    UI.Tooltip(page.special, function()
+        local e = c.editions and c.editions[page.special.index]
+        if e then return "Hors-série : " .. e.special, { e.label } end
     end)
     local shalo = page.special:CreateTexture(nil, "BACKGROUND", nil, -8)
     shalo:SetPoint("TOPLEFT", -12, 10)
@@ -389,7 +394,7 @@ local function build(c)
     end)
 
     -- c.edition: the issue picked in the archives (index in c.editions), nil = the latest
-    -- regular one; c.shown: the one on display.
+    -- one; c.shown: the one on display.
     c.edition, c.page = nil, 1
     c:HookScript("OnHide", function() c.preview = nil; c.edition = nil end)
     function c:Read(a)
@@ -463,13 +468,7 @@ local function build(c)
         local list = ns.Views.Editions(ds)
         self.editions = list
         if self.edition and (self.edition > #list or self.edition < 1) then self.edition = nil end
-        local shown = self.edition
-        if not shown then
-            for i, e in ipairs(list) do
-                if not e.special then shown = i break end
-            end
-        end
-        self.shown = shown or 1
+        self.shown = self.edition or 1
         local edition = list[self.shown]
 
         -- Article being read, if any (it may belong to any edition).
@@ -529,14 +528,6 @@ local function build(c)
         page.special.index = nil
         if target then
             for i, e in ipairs(list) do if e == target then page.special.index = i end end
-            local title = target.special
-            if #title > 26 then
-                -- cut before byte 25, on a UTF-8 character boundary
-                local cut = 25
-                while cut > 1 and (title:byte(cut) or 0) >= 0x80 and title:byte(cut) < 0xC0 do cut = cut - 1 end
-                title = title:sub(1, cut - 1) .. "…"
-            end
-            page.special:SetLabel("Hors-série : " .. title)
         end
         page.special:SetShown(page.special.index ~= nil)
         page.special.halo:SetShown(unreadSpecial and true or false)
